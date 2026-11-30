@@ -1,0 +1,39 @@
+{% extends 'base/layout.html' %}
+{% block title %}Logical L2 link editor{% endblock %}
+{% block content %}
+<div class="container-xl" style="max-width:1000px">
+<h2>{% if object %}Edit{% else %}Create{% endif %} logical L2 link</h2>
+<p class="text-muted">Choose two NetBox devices and their interfaces. Parent / child is a logical direction, not proof of reciprocal LLDP.</p>
+<form method="post" id="l2-link-form" data-ports-url="{% url 'plugins:netbox_l2_topology:device-ports' %}">
+{% csrf_token %}
+{% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+<div class="row g-3">
+ <div class="col-md-6"><div class="card"><div class="card-header"><strong>Side A</strong></div><div class="card-body">
+ <div class="mb-3"><label class="form-label" for="{{ form.device_a.id_for_label }}">Device A</label>{{ form.device_a }}<div class="text-danger">{{ form.device_a.errors }}</div></div>
+ <div class="mb-2"><label class="form-label" for="{{ form.port_a.id_for_label }}">Interface A</label>{{ form.port_a }}<div class="text-danger">{{ form.port_a.errors }}</div></div>
+ </div></div></div>
+ <div class="col-md-6"><div class="card"><div class="card-header"><strong>Side B</strong></div><div class="card-body">
+ <div class="mb-3"><label class="form-label" for="{{ form.device_b.id_for_label }}">Device B</label>{{ form.device_b }}<div class="text-danger">{{ form.device_b.errors }}</div></div>
+ <div class="mb-2"><label class="form-label" for="{{ form.port_b.id_for_label }}">Interface B</label>{{ form.port_b }}<div class="text-danger">{{ form.port_b.errors }}</div></div>
+ </div></div></div>
+</div>
+<div class="card mt-3"><div class="card-header"><strong>Relationship and safety</strong></div><div class="card-body">
+<div class="mb-3"><label class="form-label" for="{{ form.parent_side.id_for_label }}">Parent → Child</label>{{ form.parent_side }}<div class="text-danger">{{ form.parent_side.errors }}</div><small class="text-muted">Choose which device is upstream. This does not change LLDP evidence or automatically enable automation.</small></div>
+<div class="mb-3"><label class="form-label" for="{{ form.status.id_for_label }}">Evidence / approval status</label>{{ form.status }}<div class="text-danger">{{ form.status.errors }}</div><small class="text-muted">Verified must come from reciprocal observations; manually created links should use Manually approved.</small></div>
+<div class="form-check mb-2">{{ form.manual_lock }} <label for="{{ form.manual_lock.id_for_label }}">Manual lock</label> {{ form.manual_lock.errors }}</div>
+<div class="form-check mb-3">{{ form.allow_automation }} <label for="{{ form.allow_automation.id_for_label }}">Allow automation</label> {{ form.allow_automation.errors }}</div>
+<div><label class="form-label" for="{{ form.notes.id_for_label }}">Notes</label>{{ form.notes }}{{ form.notes.errors }}</div>
+</div></div>
+<div class="mt-3"><button class="btn btn-primary" type="submit">Save logical link</button> <a href="{% url 'plugins:netbox_l2_topology:links' %}" class="btn btn-outline-secondary">Cancel</a></div>
+</form></div>
+<style>#l2-link-form select,#l2-link-form textarea{display:block;width:100%;padding:.5rem;border-radius:6px;background:var(--tblr-bg-surface);color:var(--tblr-body-color);border:1px solid var(--tblr-border-color)}#l2-link-form input[type=checkbox]{width:1rem;height:1rem}</style>
+<script>
+(()=>{'use strict';const form=document.getElementById('l2-link-form');const url=form.dataset.portsUrl;
+for(const side of ['a','b']){const device=document.querySelector('[data-port-source="'+side+'"]');const port=document.querySelector('[data-port-select="'+side+'"]');if(!device||!port)continue;
+const old=port.value;async function load(keep){port.disabled=true;port.replaceChildren(new Option('Loading interfaces…',''));if(!device.value){port.replaceChildren(new Option('Select device first',''));port.disabled=false;return;}
+try{const r=await fetch(url+'?device_id='+encodeURIComponent(device.value),{credentials:'same-origin'});if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();port.replaceChildren(new Option('— Choose interface —',''));for(const item of data.results){port.add(new Option(item.name,item.id));}if(keep&&[...port.options].some(x=>x.value===old))port.value=old;}catch(e){port.replaceChildren(new Option('Failed to load ports',''));console.error(e);}finally{port.disabled=false;}}
+device.addEventListener('change',()=>load(false));if(device.value&&port.options.length<=1)load(true);
+}}
+})();
+</script>
+{% endblock %}

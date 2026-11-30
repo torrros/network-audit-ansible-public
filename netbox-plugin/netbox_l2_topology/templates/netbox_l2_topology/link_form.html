@@ -1,0 +1,10 @@
+{% extends 'base/layout.html' %}
+{% block title %}Edit L2 link{% endblock %}
+{% block content %}
+<div class="container-xl"><h2>{% if object %}Edit{% else %}Create{% endif %} logical L2 link</h2>
+<form method="post">{% csrf_token %}
+{{ form.as_p }}
+<button type="submit" class="btn btn-primary">Save</button>
+<a href="{% url 'plugins:netbox_l2_topology:links' %}" class="btn btn-secondary">Cancel</a>
+</form></div>
+{% endblock %}

@@ -1,0 +1,64 @@
+<script>
+(function () {
+  const root = document.getElementById('nc-jobs');
+  if (!root) return;
+  const rows = Array.from(root.querySelectorAll('tr[data-device]'));
+  const form = document.getElementById('nc-bulk');
+  const all = document.getElementById('nc-select-all');
+  const submit = document.getElementById('nc-collect');
+  const count = document.getElementById('nc-selection');
+  const note = document.getElementById('nc-poll-note');
+  const active = s => s === 'pending' || s === 'running';
+  const boxes = () => rows.map(r => r.querySelector('.nc-device')).filter(Boolean);
+  function selection() {
+    if (!form) return;
+    const eligible = boxes().filter(b => !b.disabled);
+    const n = eligible.filter(b => b.checked).length;
+    count.textContent = n + ' selected' + (n > 200 ? ' (maximum 200)' : '');
+    submit.disabled = n === 0 || n > 200;
+    all.disabled = eligible.length === 0;
+    all.checked = eligible.length > 0 && n === eligible.length;
+    all.indeterminate = n > 0 && n < eligible.length;
+  }
+  if (form) {
+    all.addEventListener('change', () => {
+      boxes().forEach(b => { if (!b.disabled) b.checked = all.checked; });
+      selection();
+    });
+    form.addEventListener('change', selection);
+    form.addEventListener('submit', event => {
+      if (submit.disabled) event.preventDefault();
+    });
+    selection();
+  }
+  async function poll() {
+    const pending = rows.filter(r => active(r.querySelector('.nc-job-state').dataset.state));
+    if (!pending.length) return;
+    try {
+      for (let i = 0; i < pending.length; i += 100) {
+        const batch = pending.slice(i, i + 100);
+        const url = new URL(root.dataset.statusUrl, location.origin);
+        batch.forEach(r => url.searchParams.append('device', r.dataset.device));
+        const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store'});
+        if (!response.ok) throw new Error('Status unavailable');
+        const data = await response.json();
+        batch.forEach(r => {
+          const j = data.jobs[r.dataset.device];
+          if (!j) return;
+          const cell = r.querySelector('.nc-job-state');
+          cell.dataset.state = j.status;
+          cell.textContent = j.label + (j.result ? ' · ' + j.result : '');
+          const b = r.querySelector('.nc-device');
+          if (b) { b.disabled = active(j.status); if (b.disabled) b.checked = false; }
+        });
+      }
+      note.textContent = 'Collection status refreshes automatically. Reload the table to see newly collected configuration values.';
+      selection();
+    } catch (error) {
+      note.textContent = 'Collection status temporarily unavailable; retrying.';
+    }
+    if (rows.some(r => active(r.querySelector('.nc-job-state').dataset.state))) setTimeout(poll, 5000);
+  }
+  setTimeout(poll, 5000);
+})();
+</script>

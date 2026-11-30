@@ -1,0 +1,199 @@
+<script>
+(() => {
+  "use strict";
+
+  const svg = document.getElementById("l2-map-svg");
+  const bar = document.getElementById("l2-layout-toolbar");
+  if (!svg || !bar) return;
+
+  const edit = document.getElementById("l2-edit");
+  const save = document.getElementById("l2-save");
+  const cancel = document.getElementById("l2-cancel");
+  const status = document.getElementById("l2-editor-status");
+
+  const nodes = [...svg.querySelectorAll(".l2-node")];
+  const byKey = new Map(nodes.map(n => [n.dataset.key, n]));
+
+  let editing = false;
+  let dirty = false;
+  let saving = false;
+  let drag = null;
+  let originals = new Map();
+
+  const pos = n => ({
+    x: Number(n.dataset.x),
+    y: Number(n.dataset.y)
+  });
+
+  function move(n, x, y) {
+    n.dataset.x = String(x);
+    n.dataset.y = String(y);
+    n.setAttribute("transform", `translate(${
+      x - Number(n.dataset.baseX)
+    } ${
+      y - Number(n.dataset.baseY)
+    })`);
+  }
+
+  function redraw() {
+    if (svg.l2RedrawEdges) svg.l2RedrawEdges();
+  }
+
+  function mode(enabled) {
+    editing = enabled;
+    edit.classList.toggle("d-none", enabled);
+    save.classList.toggle("d-none", !enabled);
+    cancel.classList.toggle("d-none", !enabled);
+    const addLink = document.getElementById("l2-add-link-toggle");
+    const addLinkPanel = document.getElementById("l2-add-link-panel");
+    if (addLink) addLink.classList.toggle("d-none", !enabled);
+    if (!enabled && addLinkPanel) addLinkPanel.classList.add("d-none");
+
+    const deleteControls = document.getElementById("l2-delete-controls");
+    if (deleteControls) {
+      deleteControls.classList.toggle("d-none", !enabled);
+    }
+    const deviceControls = document.getElementById("l2-device-controls");
+    if (deviceControls) {
+      deviceControls.classList.toggle("d-none", !enabled);
+    }
+    dirty = false;
+    save.disabled = true;
+
+    for (const n of nodes) {
+      n.style.cursor = enabled && n.dataset.id ? "grab" : "";
+    }
+
+    if (enabled) {
+      originals = new Map(nodes.map(n => [n.dataset.key, pos(n)]));
+    }
+  }
+
+  function point(e) {
+    const p = svg.createSVGPoint();
+    p.x = e.clientX;
+    p.y = e.clientY;
+    const m = svg.getScreenCTM();
+    return m ? p.matrixTransform(m.inverse()) : null;
+  }
+
+  edit.addEventListener("click", () => {
+    mode(true);
+    status.textContent = "Drag switches, then Save layout.";
+  });
+
+  svg.addEventListener("click", e => {
+    if (editing && e.target.closest("a")) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  svg.addEventListener("pointerdown", e => {
+    if (!editing || saving || e.button !== 0) return;
+    const n = e.target.closest(".l2-node");
+    if (!n || !n.dataset.id) return;
+
+    const p = point(e);
+    if (!p) return;
+
+    drag = {n, id: e.pointerId, start: p, origin: pos(n)};
+    svg.setPointerCapture(e.pointerId);
+    n.style.cursor = "grabbing";
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+
+  svg.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const p = point(e);
+    if (!p) return;
+
+    const maxX = Math.max(110, Number(svg.dataset.width) - 110);
+    const maxY = Math.max(30, Number(svg.dataset.height) - 30);
+
+    const x = Math.round(Math.max(110, Math.min(
+      maxX, drag.origin.x + p.x - drag.start.x
+    )));
+    const y = Math.round(Math.max(30, Math.min(
+      maxY, drag.origin.y + p.y - drag.start.y
+    )));
+
+    move(drag.n, x, y);
+    redraw();
+    dirty = true;
+    save.disabled = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+
+  function finish(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.n.style.cursor = "grab";
+    drag = null;
+  }
+
+  svg.addEventListener("pointerup", finish, true);
+  svg.addEventListener("pointercancel", finish, true);
+
+  cancel.addEventListener("click", () => {
+    if (saving) return;
+    for (const n of nodes) {
+      const p = originals.get(n.dataset.key);
+      if (p) move(n, p.x, p.y);
+    }
+    redraw();
+    mode(false);
+    status.textContent = "Changes cancelled.";
+  });
+
+  save.addEventListener("click", async () => {
+    if (!dirty || saving) return;
+
+    const csrf = bar.querySelector('[name="csrfmiddlewaretoken"]');
+    if (!csrf) {
+      status.textContent = "CSRF token missing.";
+      return;
+    }
+
+    saving = true;
+    save.disabled = true;
+    cancel.disabled = true;
+    status.textContent = "Saving...";
+
+    try {
+      const response = await fetch(bar.dataset.url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrf.value
+        },
+        body: JSON.stringify({
+          site: bar.dataset.site || "",
+          external: bar.dataset.external === "true",
+          nodes: nodes.filter(n => n.dataset.id).map(n => ({
+            device_id: Number(n.dataset.id),
+            x: Math.round(pos(n).x),
+            y: Math.round(pos(n).y)
+          }))
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+
+      mode(false);
+      status.textContent = `Saved ${data.saved} positions.`;
+    } catch (err) {
+      status.textContent = `Save failed: ${err.message}`;
+      save.disabled = false;
+    } finally {
+      saving = false;
+      cancel.disabled = false;
+    }
+  });
+})();
+</script>

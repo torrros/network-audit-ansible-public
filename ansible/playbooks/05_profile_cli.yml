@@ -1,0 +1,25 @@
+---
+- name: Read-only CLI latency diagnostic
+  hosts: aruba_2530:aruba_6000
+  gather_facts: false
+  vars:
+    ansible_connection: ansible.netcommon.network_cli
+    ansible_network_cli_ssh_type: paramiko
+    ansible_host_key_checking: true
+    ansible_paramiko_host_key_auto_add: false
+    ansible_persistent_log_messages: false
+    ansible_command_timeout: 90
+  tasks:
+    - name: Require single literal target
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - (profile_platform == 'aruba_aoscx' and ansible_network_os == 'arubanetworks.aoscx.aoscx') or (profile_platform == 'aruba_aoss' and ansible_network_os == 'arubanetworks.aos_switch.arubaoss')
+      no_log: true
+    - name: Run controller-side network CLI diagnostic
+      nb_cli_profile:
+        platform: "{{ profile_platform }}"
+        capture: "{{ profile_capture | default(false) | bool }}"
+        full: "{{ profile_full | default(true) | bool }}"
+        allow_dirty: "{{ profile_allow_dirty | default(false) | bool }}"
+      no_log: true

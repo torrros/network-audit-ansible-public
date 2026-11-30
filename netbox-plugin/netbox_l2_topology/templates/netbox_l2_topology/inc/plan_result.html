@@ -1,0 +1,16 @@
+{% if planner_result %}
+<div class="card mb-3"><div class="card-header"><strong>Change preview — {{ planner_result.status }} · VLAN {{ planner_result.vlan }}</strong></div><div class="card-body">
+{% if planner_result.cx_route %}<div class="alert alert-info">AOS-CX plan — check first. Live requires the deployment gate and explicit confirmation. Review all implicit tagged changes, including off-path trunks.</div>{% elif planner_result.preview_only %}<div class="alert alert-warning">Historical preview-only plan. Generate a new plan before execution.</div>{% endif %}
+{% for error in planner_result.errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+{% for warning in planner_result.warnings %}<div class="small text-warning mb-1">{{ warning }}</div>{% endfor %}
+{% for d in planner_result.devices %}
+<div class="card mt-3"><div class="card-header"><strong>{{ d.name }} · {{ d.ip }}</strong><span class="ms-auto text-muted small">Snapshot #{{ d.snapshot_id }} · {{ d.collected_at }}</span></div><div class="card-body">
+<div class="text-muted small text-break">SHA-256: {{ d.source_hash }}</div>
+<table class="table table-sm"><thead><tr><th>Action</th><th>Port</th><th>Before</th><th>After</th></tr></thead><tbody>
+{% for change in d.changes %}<tr><td>{{ change.action }}</td><td>{{ change.port|default:"—" }}</td><td>{% if change.action == 'create_vlan' %}Absent{% else %}Untagged {{ change.before.untagged|default_if_none:"—" }} · Tagged {{ change.before.tagged|join:", "|default:"—" }}{% endif %}</td><td>{% if change.action == 'create_vlan' %}{{ change.after.vid }} · {{ change.after.name }}{% else %}Untagged {{ change.after.untagged|default_if_none:"—" }} · Tagged {{ change.after.tagged|join:", "|default:"—" }}{% endif %}</td></tr>{% empty %}<tr><td colspan="4">No changes required</td></tr>{% endfor %}
+</tbody></table>
+{% if d.commands %}<div class="row"><div class="col-md-6"><h4>CLI commands (preview)</h4><pre>{{ d.command_text }}</pre></div><div class="col-md-6"><h4>Inverse commands (complete plan only)</h4><pre>{{ d.rollback_text }}</pre></div></div>{% endif %}
+</div></div>{% endfor %}
+<p class="text-muted mt-3 mb-0">This is a recorded preview, not evidence of execution. See Execution status for actual results.</p>
+</div></div>
+{% endif %}

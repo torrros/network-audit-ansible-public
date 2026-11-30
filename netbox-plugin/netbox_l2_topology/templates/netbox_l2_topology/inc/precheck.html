@@ -1,0 +1,58 @@
+{% if precheck_can_start %}
+<div class="card mb-3"><div class="card-body">
+<h4>Read-only Pre-check &amp; Backup</h4>
+<p class="small text-muted">Collect fresh running configurations, retain independent backups and compare the approved plan with current snapshots and stored topology. No switch configuration commands or execution job. Live LLDP, startup and operational checks are not part of this standalone attempt.</p>
+<form method="post" action="{% url 'plugins:netbox_l2_topology:precheck-start' pk=change_plan.pk %}">
+{% csrf_token %}<input type="hidden" name="digest" value="{{ change_plan.digest }}">
+<label class="form-check"><input type="checkbox" class="form-check-input" name="confirm" value="1" required>Collect and pin fresh read-only backups for this exact approved plan.</label>
+<button class="btn btn-outline-primary" type="submit">Run pre-check &amp; backup</button>
+</form></div></div>
+{% endif %}
+{% if precheck_run %}
+<div class="card mb-3"><details {% if precheck_run.status != 'passed' %}open{% endif %}>
+<summary class="card-header"><strong>Pre-check &amp; Backup</strong><span class="ms-2 small text-muted">Attempt #{{ precheck_run.pk }} · {{ precheck_run.get_status_display }}</span></summary>
+<div class="card-body">
+<p class="small text-muted">Automatic read-only collection and independent backups retained outside Actual Config rotation.</p>
+<div class="small text-muted">{{ precheck_run.requested_by }} · {{ precheck_run.created_at }}{% if precheck_run.finished_at %} → {{ precheck_run.finished_at }}{% endif %}</div>
+<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Device</th><th>Collection</th><th>Approved SHA-256</th><th>Captured SHA-256</th><th>Backup</th>{% if precheck_can_download %}<th>Download</th>{% endif %}</tr></thead><tbody>
+{% for b in precheck_rows %}<tr data-precheck-job="{{ b.job_id }}"><td>{{ b.device.name }}</td><td>#{{ b.job_id }} · <span class="pc-job-state">{{ b.job.get_status_display }} {{ b.job.result }}</span></td><td><code>{{ b.expected_hash|slice:":12" }}</code></td><td><code class="pc-hash">{{ b.source_hash|slice:":12"|default:"—" }}</code></td><td class="pc-backup-state">{% if b.captured_at %}Stored · {% if b.source_hash == b.expected_hash %}<span class="text-success">Hash matches</span>{% else %}<span class="text-danger">Hash mismatch</span>{% endif %}{% elif b.error %}{{ b.error }}{% else %}—{% endif %}</td>{% if precheck_can_download %}<td>{% if b.captured_at %}<a href="{% url 'plugins:netbox_l2_topology:precheck-backup' pk=change_plan.pk run_id=precheck_run.pk backup_id=b.pk %}">RAW</a>{% endif %}</td>{% endif %}</tr>{% endfor %}
+</tbody></table></div>
+{% for error in precheck_run.errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+{% for warning in precheck_run.warnings %}<div class="small text-warning">{{ warning }}</div>{% endfor %}
+{% if precheck_run.status == 'pending' %}
+<a class="btn btn-sm btn-outline-secondary" href="{% url 'plugins:netbox_l2_topology:change-plan-detail' pk=change_plan.pk %}">Refresh status</a>
+{% if precheck_may_finalize %}<form method="post" class="d-inline" action="{% url 'plugins:netbox_l2_topology:precheck-finalize' pk=change_plan.pk run_id=precheck_run.pk %}">{% csrf_token %}<button id="pc-finalize" type="submit" class="btn btn-outline-secondary" {% if not precheck_can_finalize %}disabled{% endif %}>Validate &amp; finalize</button></form>{% endif %}
+{% if precheck_poll %}
+<span id="pc-poll-note" class="small text-muted ms-2">Waiting for collection jobs...</span>
+<script>
+(function(){
+ const note=document.getElementById('pc-poll-note');
+ async function poll(){
+  try{
+   const response=await fetch("{% url 'plugins:netbox_l2_topology:precheck-status' pk=change_plan.pk run_id=precheck_run.pk %}",{credentials:'same-origin',cache:'no-store'});
+   if(!response.ok)throw Error('status');
+   const data=await response.json();
+   for(const job of data.jobs){
+    const row=document.querySelector('[data-precheck-job="'+job.id+'"]');
+    if(!row)continue;
+    row.querySelector('.pc-job-state').textContent=job.label+' '+job.result;
+    row.querySelector('.pc-hash').textContent=job.source_hash_prefix||'—';
+    row.querySelector('.pc-backup-state').textContent=job.error||(job.backup?(job.hash_match?'Stored · Hash matches':'Stored · Hash mismatch'):'—');
+   }
+   if(data.done){
+    const button=document.getElementById('pc-finalize');
+    if(button&&data.status==='pending')button.disabled=false;
+    note.textContent='Collection phase ended. {% if precheck_may_finalize %}Validate & finalize or refresh for RAW links.{% else %}Execution validates automatically; refresh for RAW links.{% endif %}';
+    return;
+   }
+  }catch(e){note.textContent='Status unavailable. Use Refresh status.';}
+  setTimeout(poll,5000);
+ }
+ setTimeout(poll,1500);
+})();
+</script>
+{% endif %}
+{% endif %}
+{% if precheck_history|length > 1 %}<details class="mt-3"><summary>Recent attempt history</summary>{% for attempt in precheck_history %}<div class="small">#{{ attempt.pk }} · {{ attempt.get_status_display }} · {{ attempt.created_at }}</div>{% endfor %}</details>{% endif %}
+</div></details></div>
+{% endif %}

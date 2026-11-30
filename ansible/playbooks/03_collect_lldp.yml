@@ -1,0 +1,89 @@
+---
+# ArubaOS-Switch 2530 LLDP observations (read only).
+# v1.3: reconnect network_cli before EACH detail command to avoid Paramiko
+# channel timeouts when commands run sequentially in one session.
+- name: Collect Aruba 2530 LLDP observations (read only)
+  hosts: aruba_2530
+  gather_facts: false
+  strategy: linear
+  vars:
+    ansible_connection: ansible.netcommon.network_cli
+    ansible_network_os: arubanetworks.aos_switch.arubaoss
+    ansible_user: "{{ lookup('env', 'ANSIBLE_SSH_USER') | default('admin', true) }}"
+    ansible_ssh_private_key_file: "{{ lookup('env', 'ANSIBLE_SSH_KEY') | default(lookup('env', 'HOME') ~ '/.ssh/id_rsa', true) }}"
+    ansible_ssh_common_args: '-o StrictHostKeyChecking=yes -o IdentitiesOnly=yes'
+    ansible_command_timeout: 45
+    lldp_raw_root: "{{ playbook_dir }}/../../outputs/topology/raw"
+  tasks:
+    - name: Get LLDP summary
+      arubanetworks.aos_switch.arubaoss_command:
+        commands:
+          - no page
+          - show lldp info remote-device
+      register: lldp_summary
+      changed_when: false
+      no_log: true
+
+    - name: Validate summary
+      ansible.builtin.assert:
+        that:
+          - lldp_summary.stdout | length == 2
+          - "'LLDP Remote Devices Information' in lldp_summary.stdout[1]"
+        fail_msg: "Incomplete LLDP summary on {{ inventory_hostname }}"
+      changed_when: false
+
+    - name: Extract numeric local ports from summary
+      ansible.builtin.set_fact:
+        lldp_ports: "{{ lldp_summary.stdout[1] | regex_findall('(?m)^\\s*(\\d+)\\s*\\|') | unique | list }}"
+      changed_when: false
+
+    - name: Initialize per-port LLDP detail mapping
+      ansible.builtin.set_fact:
+        lldp_details_by_port: {}
+      changed_when: false
+
+    - name: Get LLDP detail using a fresh connection for each local port
+      ansible.builtin.include_tasks: collect_lldp_port.yml
+      loop: "{{ lldp_ports }}"
+      loop_control:
+        loop_var: lldp_port
+        label: "port {{ lldp_port }}"
+
+    - name: Validate detail count
+      ansible.builtin.assert:
+        that:
+          - "lldp_details_by_port | length == lldp_ports | length"
+        fail_msg: "Missing detailed LLDP outputs on {{ inventory_hostname }}"
+      changed_when: false
+
+    - name: Create local output directory
+      ansible.builtin.file:
+        path: "{{ lldp_raw_root }}/{{ inventory_hostname | regex_replace('[^a-zA-Z0-9_.-]', '_') }}"
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+      changed_when: false
+
+    - name: Save raw LLDP snapshot
+      ansible.builtin.copy:
+        dest: "{{ lldp_raw_root }}/{{ inventory_hostname | regex_replace('[^a-zA-Z0-9_.-]', '_') }}/{{ lookup('pipe', 'date -u +%Y%m%dT%H%M%S%N') }}Z.json"
+        mode: '0600'
+        content: "{{ {
+          'schema_version': 1,
+          'scan_complete': true,
+          'platform': 'aruba_aoss',
+          'inventory_name': inventory_hostname,
+          'management_ip': ansible_host,
+          'collected_utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+          'commands': {
+            'show lldp info remote-device': lldp_summary.stdout[1],
+            'details': lldp_details_by_port
+          }
+        } | to_nice_json }}"
+      delegate_to: localhost
+      changed_when: false
+      no_log: true
+
+    - name: Print collection result
+      ansible.builtin.debug:
+        msg: "LLDP collected {{ inventory_hostname }} ({{ ansible_host }}): {{ lldp_ports | length }} local neighbor ports, {{ lldp_details_by_port | length }} detailed outputs"

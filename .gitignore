@@ -1,0 +1,83 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+secrets/
+.secrets/
+*passwords*.json
+*credentials*.json
+*.pem
+*.p12
+*.pfx
+*.key
+id_rsa
+id_ed25519
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Ansible runtime
+.ansible/
+*.retry
+
+# Device discovery and live network data
+inputs/
+outputs/
+logs/
+*.log
+*.pcap
+*.pcapng
+*.dump
+*.sql
+*.sqlite3
+
+# Legacy scripts pending security review
+legacy/
+discovery/discoveryold.py
+netbox/import_devices0.1.py
+ansible/playbooks/0x_*.yml
+
+# Backups and historical versions
+*.bak
+*.backup
+*.before_*
+*.pre-v*
+*.tar
+*.tar.gz
+*.zip
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+
+# Production network data
+/l2-sync-preview/
+/data/
+/backups/
+/reports/
+/artifacts/
+/inventory/
+*.csv
+*.xlsx
+*.db
+*.sqlite
+*.conf
+*.cfg.bak
+*.pub
+known_hosts
+known_hosts.old
+*password-rules*.json
+*credentials*.yml
+*credentials*.yaml
+*vault*.yml
+*vault*.yaml

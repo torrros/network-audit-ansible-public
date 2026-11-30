@@ -1,0 +1,65 @@
+<script>
+(function () {
+ const svg = document.getElementById('l2-map-svg'), pick = document.getElementById('vp-pick');
+ const search = document.getElementById('vp-search');
+ if (!svg || !pick || !search) return;
+ const src = document.getElementById('vp-source'), dst = document.getElementById('vp-target');
+ const summary = document.getElementById('vp-map-selection'), hint = document.getElementById('vp-map-hint');
+ const newSource = document.getElementById('vp-new-source'), localNote = document.getElementById('vp-local-note');
+ const nodes = [...svg.querySelectorAll('.l2-node')];
+ function label(el) {return el.value ? el.options[el.selectedIndex].textContent.trim() : 'not selected';}
+ function refresh(dirty) {
+   const local=!!src.value && src.value===dst.value;
+   if(newSource){if(local)newSource.checked=false;newSource.disabled=local;}
+   if(localNote)localNote.classList.toggle('d-none',!local);
+   summary.textContent = 'Source: ' + label(src) + '  |  Destination: ' + label(dst);
+   if (!dirty) return;
+   hint.textContent = 'Selection updated. Click Find routes to calculate a new path.';
+   for (const node of nodes) {
+     const id = node.dataset.id, rect=node.querySelector('.l2-node-box'), role=node.querySelector('.l2-node-role');
+     const isSrc=!!id && id===src.value, isDst=!!id && id===dst.value;
+     rect.setAttribute('stroke',isSrc||isDst?'#00dacc':'#6aa7b7');
+     rect.setAttribute('stroke-width',isSrc||isDst?'3':'1.5');
+     role.textContent=isSrc&&isDst?'source / destination':isSrc?'source':isDst?'destination':role.dataset.default;
+   }
+   // Invalidate old path styling, not only the old textual preview.
+   for (const edge of svg.querySelectorAll('.l2-edge')) {
+     const line=edge.querySelector('.l2-visible-line');
+     if (line && line.dataset.baseStroke) {
+       line.setAttribute('stroke',line.dataset.baseStroke);
+       line.setAttribute('stroke-width',line.dataset.baseWidth);
+     }
+   }
+   for(const id of ['vp-preview-container','vp-candidate-rows']) {
+     const old=document.getElementById(id); if(old)old.classList.add('d-none');
+   }
+   const bulkForm=document.getElementById('l2-automation-form');
+   if(bulkForm) {
+     for(const key of ['site','external','vid','target','source','new_source','vlan_name']){
+       const original=search.elements.namedItem(key), dest=bulkForm.elements.namedItem(key);
+       if(original&&dest)dest.value=original.type==='checkbox'?(original.checked?'1':'0'):original.value;
+     }
+   }
+   const note=document.getElementById('vp-selection-note');
+   if(note) note.textContent='Inputs changed. Click Find routes to recalculate.';
+ }
+ search.addEventListener('change',e=>{if(e.target!==pick)refresh(true);});
+ svg.addEventListener('click',e=>{
+   const node=e.target.closest('.l2-node');
+   if(!node||!node.dataset.id)return;
+   e.preventDefault();
+   const select=pick.value==='source'?src:dst;
+   if(!Array.from(select.options).some(o=>o.value===node.dataset.id)){
+     hint.textContent='This device is outside the selected site scope.';return;
+   }
+   select.value=node.dataset.id;
+   refresh(true);
+ });
+ const portForm = document.getElementById('vp-port-form');
+ if (portForm) portForm.addEventListener('change', () => {
+   const old = document.getElementById('vp-generated-plan');
+   if (old) old.classList.add('d-none');
+ });
+ refresh(false);
+})();
+</script>

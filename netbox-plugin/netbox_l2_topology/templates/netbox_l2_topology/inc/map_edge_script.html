@@ -1,0 +1,44 @@
+<script>
+(function () {
+ const svg = document.getElementById('l2-map-svg'), panel = document.getElementById('l2-edge-info');
+ if (!svg || !panel) return;
+ const checks = Array.from(document.querySelectorAll('.l2-auto-check'));
+ const count = document.getElementById('l2-auto-count');
+ const select = document.getElementById('l2-edge-select');
+ let current = null;
+ function update() {
+   if (count) count.textContent = checks.filter(c=>c.checked).length + ' selected';
+   for(const line of svg.querySelectorAll('.l2-edge')) {
+     const marked=checks.some(c=>c.checked&&c.dataset.linkId===line.dataset.linkId);
+     // Highlight the wider hit target without replacing the VLAN/path color.
+     const hit=line.querySelector('.l2-edge-hit');
+     if(hit)hit.setAttribute('stroke',marked?'#e4ad4b55':'transparent');
+   }
+   if (select) {
+     select.disabled = !current;
+     select.textContent = current && current.checked ? 'Remove from bulk selection' : 'Select for bulk automation';
+   }
+ }
+ function open(event) {
+   const edge = event.target.closest('.l2-edge');
+   if (!edge) return;
+   event.preventDefault();
+   const save = document.getElementById('l2-save');
+   if (save && !save.classList.contains('d-none')) return;
+   document.getElementById('l2-edge-label').textContent = edge.dataset.label;
+   document.getElementById('l2-edge-state').textContent = edge.dataset.status + ' · Automation ' + edge.dataset.automation;
+   document.getElementById('l2-edge-details').href = edge.dataset.url;
+   current = checks.find(c=>c.dataset.linkId === edge.dataset.linkId) || null;
+   panel.classList.remove('d-none'); update();
+   panel.scrollIntoView({block:'nearest'});
+ }
+ svg.addEventListener('click', open);
+ svg.addEventListener('keydown', e=>{if(e.key==='Enter'||e.key===' ')open(e);});
+ if (select) select.addEventListener('click',()=>{if(current){current.checked=!current.checked;update();}});
+ checks.forEach(c=>c.addEventListener('change',update));
+ const all = document.getElementById('l2-auto-off'), clear = document.getElementById('l2-auto-clear');
+ if(all) all.addEventListener('click',()=>{checks.forEach(c=>c.checked=c.dataset.state==='OFF');update();});
+ if(clear) clear.addEventListener('click',()=>{checks.forEach(c=>c.checked=false);update();});
+ update();
+})();
+</script>

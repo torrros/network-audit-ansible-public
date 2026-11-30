@@ -1,0 +1,23 @@
+<div class="card mb-3"><div class="card-header"><strong>VLAN Planner — read-only preview</strong></div><div class="card-body">
+<p class="small text-muted">Uses existing logical links, Automation ON/OFF, Parent/Child and latest actual configurations. Source and destination lists follow the selected site (plus visible external neighbors when enabled). Routes may transit other sites. No switch commands are executed.</p>
+<form id="vp-search" method="get" action="{% url 'plugins:netbox_l2_topology:map' %}" class="row g-2 align-items-end">
+<input type="hidden" name="planner" value="1"><input type="hidden" name="site" value="{{ selected_site_slug }}"><input type="hidden" name="external" value="{{ show_external|yesno:'1,0' }}">
+<div class="col-md-2"><label for="vp-vid">VLAN ID</label><input id="vp-vid" class="form-control" name="vid" type="number" min="1" max="4094" required value="{{ vlan_overlay|default_if_none:'' }}"></div>
+<div class="col-md-4"><label for="vp-target">Destination</label><select id="vp-target" name="target" class="form-select" required><option value="">Select switch...</option>{% for d in planner_devices %}<option value="{{ d.id }}" {% if d.id == planner_target %}selected{% endif %}>{{ d.name }}{% if d.display_ip %} · {{ d.display_ip }}{% endif %}</option>{% endfor %}</select></div>
+<div class="col-md-4"><label for="vp-source">Source</label><select id="vp-source" name="source" class="form-select"><option value="">Suggest observed VLAN sources</option>{% for d in planner_devices %}<option value="{{ d.id }}" {% if d.id == planner_source %}selected{% endif %}>{{ d.name }}{% if d.display_ip %} · {{ d.display_ip }}{% endif %}</option>{% endfor %}</select></div>
+<div class="col-md-2"><button class="btn btn-primary" type="submit">Find routes</button></div>
+<div class="col-md-4"><label for="vp-name">VLAN name (optional)</label><input class="form-control" name="vlan_name" id="vp-name" maxlength="32" value="{{ planner_name }}"></div>
+<div class="col-md-4"><label class="form-check"><input id="vp-new-source" type="checkbox" class="form-check-input" name="new_source" value="1" {% if planner_new_source %}checked{% endif %} {% if planner_source and planner_source == planner_target %}disabled{% endif %}>New VLAN at manually selected source</label><span id="vp-local-note" class="small text-muted {% if not planner_source or planner_source != planner_target %}d-none{% endif %}">Local operation: VLAN is created if absent; no transit links.</span></div>
+<div class="col-md-4"><label for="vp-pick">Map click selects</label><select id="vp-pick" class="form-select"><option value="target">Destination</option><option value="source">Source</option></select></div>
+</form>
+<p id="vp-selection-note" class="small text-muted mt-2" role="status">Choose a switch on the map or in the lists, then Find routes. Green outline = possible source; amber = blocked or no approved path; cyan = selected device or route.</p>
+{% for error in planner_errors %}<div class="alert alert-danger mt-2">{{ error }}</div>{% endfor %}
+{% if planner_candidates %}
+<div id="vp-candidate-rows" class="table-responsive mt-3"><table class="table table-sm table-vcenter"><thead><tr><th>Source</th><th>Path (source → destination)</th><th>Hierarchy</th><th>Checks</th><th></th></tr></thead><tbody>
+{% for row in planner_candidates %}<tr><td>{{ row.name }}<div class="small text-muted">{{ row.ip }}</div></td><td>{{ row.devices|join:" → "|default:"—" }}{% if row.more_equal_paths %}<div class="small text-muted">Additional equal-hop paths exist</div>{% endif %}</td>
+<td>{{ row.reverse_count }} reverse / {{ row.unknown_count }} undetermined</td><td>{{ row.route_status }}{% if row.blocked_devices %}<div class="text-warning small">Blocked snapshots: {{ row.blocked_devices|join:", " }}</div>{% endif %}</td>
+<td>{% if row.choose_url %}<a class="btn btn-sm btn-outline-primary" href="{{ row.choose_url }}">Select path</a>{% elif row.potential_off %}<span class="text-warning">Potential route · {{ row.potential_off|length }} OFF</span>{% endif %}</td></tr>{% if row.potential_off %}<tr><td colspan="5">{% include 'netbox_l2_topology/inc/automation_route.html' %}</td></tr>{% endif %}{% endfor %}
+</tbody></table></div>
+{% elif vlan_overlay and planner_target %}<p class="mt-3 text-muted">No observed VLAN sources. Select a source manually or select the destination itself for a local plan.</p>{% endif %}
+{% if planner_excluded %}<details><summary class="small text-muted">Excluded logical links</summary>{% for key,count in planner_excluded.items %}<div class="small">{{ key }}: {{ count }}</div>{% endfor %}</details>{% endif %}
+</div></div>

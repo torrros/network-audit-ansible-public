@@ -1,0 +1,16 @@
+# Merge these keys into your EXISTING docker-compose.override.yml.
+# Do not overwrite existing network, port, volume, or env overrides.
+services:
+  netbox:
+    image: local/netbox-l2:4.6.8
+    build:
+      context: .
+      dockerfile: Dockerfile-L2
+      args:
+        NETBOX_BASE_IMAGE: "REPLACE_WITH_OUTPUT_OF_DOCKER_COMPOSE_IMAGES"
+  netbox-worker:
+    image: local/netbox-l2:4.6.8
+    pull_policy: never
+  netbox-housekeeping:
+    image: local/netbox-l2:4.6.8
+    pull_policy: never

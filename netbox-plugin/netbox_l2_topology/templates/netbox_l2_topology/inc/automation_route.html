@@ -1,0 +1,11 @@
+<details><summary>Review potential path through Automation OFF links</summary>
+<p class="small text-muted mt-2">This is not an approved path. Only verified or manually locked, resolved, unambiguous numeric links are considered. Enabling flags changes NetBox permissions for future plans, not switch configuration.</p>
+{% for hop in row.potential_hops %}<div class="small">{{ hop.from_name }} / {{ hop.from_port }} → {{ hop.to_name }} / {{ hop.to_port }} · {{ hop.status }} · <strong>{{ hop.automation|yesno:'ON,OFF' }}</strong></div>{% endfor %}
+{% if row.potential_blocked %}<p class="small text-warning">Snapshot blockers remain: {{ row.potential_blocked|join:", " }}.</p>{% endif %}
+{% if row.potential_more %}<p class="small text-muted">Other equal-hop routes may exist; showing the first ranked option.</p>{% endif %}
+{% if planner_can_change %}<form method="post" action="{% url 'plugins:netbox_l2_topology:map-automation' %}" class="mt-2">
+{% csrf_token %}{% include 'netbox_l2_topology/inc/automation_return.html' with planner_source=row.source %}
+{% for hop in row.potential_off %}<input type="hidden" name="link" value="{{ hop.token }}">{% endfor %}
+<label class="form-check"><input class="form-check-input" type="checkbox" name="confirm" value="1" required>Approve enabling Automation on these {{ row.potential_off|length }} OFF links (persistent NetBox setting).</label>
+<button class="btn btn-sm btn-outline-warning" type="submit" name="action" value="enable">Enable links and recalculate</button></form>{% endif %}
+</details>

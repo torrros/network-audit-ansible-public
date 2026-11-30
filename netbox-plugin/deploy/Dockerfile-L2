@@ -1,0 +1,7 @@
+# Use the exact image tag already used by your netbox service.
+# Example: docker compose config --images
+ARG NETBOX_BASE_IMAGE
+FROM ${NETBOX_BASE_IMAGE}
+
+COPY ./l2topology-plugin /opt/netbox/l2topology-plugin
+RUN /usr/local/bin/uv pip install --python /opt/netbox/venv/bin/python /opt/netbox/l2topology-plugin

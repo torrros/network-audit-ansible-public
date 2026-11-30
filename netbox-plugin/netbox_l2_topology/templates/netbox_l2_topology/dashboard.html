@@ -1,0 +1,287 @@
+{% extends 'base/layout.html' %}
+
+{% block title %}Network Audit Dashboard{% endblock %}
+
+{% block content %}
+<div class="container-xl">
+
+  <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
+    <div>
+      <h2 class="mb-1">Network Audit Dashboard</h2>
+      <p class="text-muted mb-0">
+        Observed L2 topology and configuration snapshots.
+        Read-only monitoring.
+      </p>
+    </div>
+    <div class="d-flex gap-2">
+      <a class="btn btn-primary"
+         href="{% url 'plugins:netbox_l2_topology:map' %}">
+        Open topology map
+      </a>
+      <a class="btn btn-outline-secondary"
+         href="{% url 'plugins:netbox_l2_topology:links' %}">
+        Logical links
+      </a>
+    </div>
+  </div>
+
+  <!-- Main metrics -->
+  <div class="row row-cards mb-4">
+
+    <div class="col-sm-6 col-lg-3">
+      <div class="card">
+        <div class="card-body">
+          <div class="text-muted mb-2">Logical L2 links</div>
+          <div class="h1 mb-1">{{ total_links }}</div>
+          <div class="small text-muted">
+            {{ verified_links }} verified · {{ manual_links }} manual
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-sm-6 col-lg-3">
+      <div class="card">
+        <div class="card-body">
+          <div class="text-muted mb-2">Devices in L2 topology</div>
+          <div class="h1 mb-1">{{ mapped_devices }}</div>
+          <div class="small text-muted">
+            {{ mapped_sites }} of {{ site_rows|length }} sites have links
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-sm-6 col-lg-3">
+      <div class="card">
+        <div class="card-body">
+          <div class="text-muted mb-2">Links needing attention</div>
+          <div class="h1 mb-1">{{ attention_links }}</div>
+          <div class="small text-muted">
+            Candidate · Conflict · Stale
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-sm-6 col-lg-3">
+      <div class="card">
+        <div class="card-body">
+          <div class="text-muted mb-2">Unresolved link endpoints</div>
+          <div class="h1 mb-1">{{ unresolved_links }}</div>
+          <div class="small text-muted">
+            Remote NetBox interface not identified
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Site overview -->
+  <div class="card mb-4">
+    <div class="card-header">
+      <h3 class="card-title">Topology by site</h3>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-vcenter table-striped mb-0">
+        <thead>
+          <tr>
+            <th>Site</th>
+            <th>Internal links</th>
+            <th>External links</th>
+            <th>Unresolved links</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for site in site_rows %}
+          <tr>
+            <td>
+              <strong>{{ site.name }}</strong>
+              <span class="text-muted">({{ site.slug }})</span>
+            </td>
+            <td>{{ site.internal_links }}</td>
+            <td>{{ site.external_links }}</td>
+            <td>{{ site.unresolved_links }}</td>
+            <td>
+              <a href="{% url 'plugins:netbox_l2_topology:map' %}?site={{ site.slug|urlencode }}">
+                Open map
+              </a>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="5">No NetBox sites available.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+
+  <!-- Vendor coverage -->
+  <div class="card mb-4">
+    <div class="card-header">
+      <h3 class="card-title">Equipment by Vendor</h3>
+    </div>
+
+    <div class="card-body">
+      <div class="h2 mb-1">
+        {{ inventory_mapped_count }} / {{ inventory_count }}
+      </div>
+      <div class="text-muted mb-2">
+        Devices represented in L2 topology
+        ({{ inventory_coverage_percent }}%)
+      </div>
+
+      <div class="progress mb-3">
+        <div class="progress-bar"
+             style="width: {{ inventory_coverage_percent }}%;"
+             role="progressbar"
+             aria-valuenow="{{ inventory_coverage_percent }}"
+             aria-valuemin="0"
+             aria-valuemax="100">
+        </div>
+      </div>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-vcenter table-striped mb-0">
+        <thead>
+          <tr>
+            <th>Manufacturer</th>
+            <th>Inventory</th>
+            <th>In L2 topology</th>
+            <th>Not mapped</th>
+            <th>Coverage</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for vendor in vendor_rows %}
+          <tr>
+            <td>{{ vendor.name }}</td>
+            <td>{{ vendor.total }}</td>
+            <td>{{ vendor.mapped }}</td>
+            <td>{{ vendor.not_mapped }}</td>
+            <td>{{ vendor.coverage_percent }}%</td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="5">No visible inventory devices.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Link states -->
+  <div class="card mb-4">
+    <div class="card-header">
+      <h3 class="card-title">Logical link status</h3>
+    </div>
+
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-6 col-md-4">Verified: <strong>{{ verified_links }}</strong></div>
+        <div class="col-6 col-md-4">Candidate: <strong>{{ candidate_links }}</strong></div>
+        <div class="col-6 col-md-4">Manual: <strong>{{ manual_links }}</strong></div>
+        <div class="col-6 col-md-4">Conflict: <strong>{{ conflict_links }}</strong></div>
+        <div class="col-6 col-md-4">Stale: <strong>{{ stale_links }}</strong></div>
+        <div class="col-6 col-md-4">Disabled: <strong>{{ disabled_links }}</strong></div>
+      </div>
+    </div>
+  </div>
+
+  {% if can_view_config %}
+  <div class="card mb-4">
+    <div class="card-header"><h3 class="card-title">Configuration coverage by platform</h3></div>
+    <div class="card-body">
+      <strong>{{ config_coverage.collected }} / {{ config_coverage.total }}</strong> visible devices have a snapshot.
+      {{ config_coverage.eligible_missing }} collection-eligible devices lack a snapshot.
+      {{ config_coverage.gaps }} latest snapshots have parser gaps or unknown membership.
+      <a class="ms-2" href="{% url 'plugins:netbox_l2_topology:config-overview' %}">Configuration overview</a>
+    </div>
+    <div class="table-responsive"><table class="table table-vcenter card-table">
+      <thead><tr><th>Platform</th><th>Inventory</th><th>Collection eligible</th><th>With snapshot</th><th>No snapshot</th><th>Eligible without snapshot</th><th>Parser gaps</th><th>Coverage</th></tr></thead>
+      <tbody>{% for r in config_platform_rows %}<tr><td>{{ r.platform }}</td><td>{{ r.total }}</td><td>{{ r.eligible }}</td><td>{{ r.collected }}</td><td>{{ r.missing }}</td><td>{{ r.eligible_missing }}</td><td>{{ r.gaps }}</td><td>{{ r.percent }}%</td></tr>{% empty %}<tr><td colspan="8">No visible inventory devices.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <div class="card mb-4">
+    <div class="card-header"><h3 class="card-title">Observed configuration audit</h3></div>
+    <div class="card-body">
+      <p class="text-muted small">Latest snapshots only. Counts represent observed settings, not compliance or live state. Devices without snapshots are excluded; no listed Loop Protect ports does not prove protection is disabled. SSH reflects the reported login configuration, not a fresh authentication test.</p>
+      <div class="row g-3">{% for audit in audit_rows %}<div class="col-sm-6 col-lg-3">
+        <h4>{{ audit.name }}</h4>{% for state in audit.states %}<div class="d-flex justify-content-between"><span>{{ state.label }}</span><strong>{{ state.count }}</strong></div>{% endfor %}
+      </div>{% endfor %}</div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Collection information -->
+  <div class="row row-cards mb-4">
+
+    {% if can_view_config %}
+    <div class="col-md-6">
+      <div class="card h-100">
+        <div class="card-header">
+          <h3 class="card-title">Configuration snapshots</h3>
+        </div>
+        <div class="card-body">
+          <div class="h2">{{ config_snapshot_count }}</div>
+          <div class="text-muted">Stored snapshots</div>
+          <hr>
+          <div class="small text-muted">Latest stored snapshot</div>
+          <strong>
+            {% if latest_config_snapshot %}
+              {{ latest_config_snapshot|date:"Y-m-d H:i" }}
+            {% else %}
+              No snapshots
+            {% endif %}
+          </strong>
+          <div class="mt-3">
+            <a href="{% url 'plugins:netbox_l2_topology:configs' %}">
+              View configuration snapshots
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if can_view_observations %}
+    <div class="col-md-6">
+      <div class="card h-100">
+        <div class="card-header">
+          <h3 class="card-title">Neighbor observations</h3>
+        </div>
+        <div class="card-body">
+          <div class="h2">{{ observation_count }}</div>
+          <div class="text-muted">Stored observations</div>
+          <hr>
+          <div class="small text-muted">Latest stored observation</div>
+          <strong>
+            {% if latest_lldp_observation %}
+              {{ latest_lldp_observation|date:"Y-m-d H:i" }}
+            {% else %}
+              No observations
+            {% endif %}
+          </strong>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+  </div>
+
+  <p class="small text-muted">
+    Data represents stored observations and configuration snapshots.
+    It does not confirm the current live state of every device.
+    No switch configuration changes are performed.
+  </p>
+
+</div>
+{% endblock %}

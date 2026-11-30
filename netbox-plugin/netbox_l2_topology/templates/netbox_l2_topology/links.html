@@ -1,0 +1,31 @@
+{% extends 'base/layout.html' %}
+{% block title %}L2 logical links{% endblock %}
+{% block content %}
+<div class="container-xl">
+  <h2>Logical L2 links</h2>
+  <p>Observed logical adjacency, not DCIM Cable. Never applies switch configurations.</p>
+  {% if perms.netbox_l2_topology.add_logicallink %}<p><a class="btn btn-primary" href="{% url 'plugins:netbox_l2_topology:link-add' %}">Add manual link</a></p>{% endif %}
+  <table class="table table-striped"><thead><tr><th>Local interface</th><th>Remote</th><th>Status</th><th>Lock</th><th>Automation</th><th>Last seen</th><th></th></tr></thead><tbody>
+  {% for link in links %}<tr><td>{{ link.local_interface.device.name }} : {{ link.local_interface.name }}</td>
+  <td>{% if link.remote_interface %}{{ link.remote_interface.device.name }} : {{ link.remote_interface.name }}{% else %}{{ link.remote_endpoint.label }} : {{ link.remote_port }}{% endif %}</td>
+  <td>{{ link.get_status_display }}</td><td>{{ link.manual_lock|yesno:'yes,no' }}</td><td>{{ link.allow_automation|yesno:'yes,no' }}</td><td>{{ link.last_seen|default:'—' }}</td>
+  <td>
+    {% if perms.netbox_l2_topology.change_logicallink %}
+      <a href="{% url 'plugins:netbox_l2_topology:link-edit' link.pk %}">Edit</a>
+    {% endif %}
+    {% if perms.netbox_l2_topology.delete_logicallink %}
+      <form method="post"
+            action="{% url 'plugins:netbox_l2_topology:link-delete' %}"
+            class="d-inline"
+            onsubmit="return confirm('Delete this logical link? An LLDP link may reappear after synchronization.');">
+        {% csrf_token %}
+        <input type="hidden" name="link_id" value="{{ link.pk }}">
+        <button type="submit" class="btn btn-sm btn-outline-danger">
+          Delete
+        </button>
+      </form>
+    {% endif %}
+  </td></tr>
+  {% empty %}<tr><td colspan="7">No links imported</td></tr>{% endfor %}</tbody></table>
+</div>
+{% endblock %}

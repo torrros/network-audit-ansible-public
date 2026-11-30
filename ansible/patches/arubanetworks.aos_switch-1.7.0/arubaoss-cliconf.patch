@@ -1,0 +1,51 @@
+--- a/plugins/cliconf/arubaoss.py
++++ b/plugins/cliconf/arubaoss.py
+@@ -138,4 +138,47 @@
+         :return: None
+         """
+         if self._connection.connected:
+-            self._update_cli_prompt_context(config_context=')#')
++            import re
++            from ansible.errors import AnsibleConnectionFailure
++            from ansible.module_utils.common.text.converters import to_text
++
++            def current_prompt():
++                raw = self._connection.get_prompt()
++                if raw is None:
++                    raise AnsibleConnectionFailure("CLI prompt not found")
++                return to_text(raw).strip()
++
++            prompt = current_prompt()
++
++            if not prompt.endswith(')#'):
++                return
++
++            response = to_text(
++                self.send_command(command='show system')
++            )
++
++            names = re.findall(
++                r'(?m)^[ \t]*System Name[ \t]*:[ \t]*([^\r\n]+)',
++                response
++            )
++
++            if len(names) != 1 or not names[0].strip():
++                raise AnsibleConnectionFailure("Cannot identify system name")
++
++            hostname = names[0].strip()
++            operational = hostname + '#'
++            prompt = current_prompt()
++
++            if prompt == operational:
++                return
++
++            config_pattern = re.escape(hostname) + r'(?:\([^()\r\n]+\))+#'
++
++            if not re.fullmatch(config_pattern, prompt):
++                raise AnsibleConnectionFailure("Unknown CLI context")
++
++            self.send_command(command='end')
++            self.send_command(command='show system')
++
++            if current_prompt() != operational:
++                raise AnsibleConnectionFailure("Cannot restore manager mode")

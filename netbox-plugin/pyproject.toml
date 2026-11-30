@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netbox-l2-topology-diploma"
+version = "0.13.1"
+description = "Logical topology, configuration snapshots and device onboarding for NetBox 4.6"
+requires-python = ">=3.12"
+dependencies = ["PyYAML"]
+
+[tool.setuptools.packages.find]
+include = ["netbox_l2_topology*"]
+
+[tool.setuptools.package-data]
+netbox_l2_topology = ["templates/netbox_l2_topology/*.html", "templates/netbox_l2_topology/inc/*.html"]

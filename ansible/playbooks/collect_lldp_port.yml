@@ -1,0 +1,30 @@
+---
+# Included by 03_collect_lldp.yml with variable lldp_port.
+# Do not run this file as an independent playbook.
+- name: Reset persistent network_cli connection before port {{ lldp_port }}
+  ansible.builtin.meta: reset_connection
+
+- name: Query LLDP detail on port {{ lldp_port }}
+  arubanetworks.aos_switch.arubaoss_command:
+    commands:
+      - "show lldp info remote-device {{ lldp_port }}"
+  register: lldp_single_detail
+  changed_when: false
+
+- name: Ensure port {{ lldp_port }} returned actual LLDP details
+  ansible.builtin.assert:
+    that:
+      - "lldp_single_detail.stdout is defined"
+      - "lldp_single_detail.stdout | length == 1"
+      - "lldp_single_detail.stdout[0] is search('(?m)^\\s*Local Port\\s*:')"
+      - "lldp_single_detail.stdout[0] is search('(?m)^\\s*Local Port\\s*:\\s*' ~ (lldp_port | string) ~ '\\s*$')"
+    fail_msg: >-
+      LLDP detail for {{ inventory_hostname }}:{{ lldp_port }} is missing, malformed,
+      or contains a CLI timeout. The snapshot was NOT saved as complete.
+  changed_when: false
+
+- name: Store LLDP detail for port {{ lldp_port }}
+  ansible.builtin.set_fact:
+    lldp_details_by_port: >-
+      {{ lldp_details_by_port | combine({(lldp_port | string): lldp_single_detail.stdout[0]}) }}
+  changed_when: false

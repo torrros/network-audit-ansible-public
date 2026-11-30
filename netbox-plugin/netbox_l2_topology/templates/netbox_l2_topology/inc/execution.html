@@ -1,0 +1,55 @@
+{% if can_execute or execution %}
+<div class="card mb-3"><div class="card-header"><strong>Execution</strong></div><div class="card-body">
+<p class="small text-muted">Execution automatically collects fresh configurations, stores backups and validates the route.</p>
+{% if execution_check_only %}<div class="alert alert-info">AOS-CX: live Apply unavailable until a successful check and deployment authorization. Ansible simulation checks command construction, not CLI acceptance or STP forwarding.</div>{% endif %}
+{% if execution %}
+<h4>{% if execution.rollback_of_id %}Rollback{% else %}Execution{% endif %} #{{ execution.pk }} · <span id="exec-state">{{ execution.get_status_display }}</span> · {{ execution.mode|default:"awaiting controller" }}</h4>
+<div class="small text-muted">Requested by {{ execution.requested_by }} · {{ execution.created_at }}{% if execution.rollback_of_id %} · Reverses Execution #{{ execution.rollback_of_id }}{% endif %}</div>
+{% if execution.status == 'partial' %}<div class="alert alert-danger">Changes may be partial or unsaved. Device reservations retained. Inspect equipment; no automatic retry or rollback.</div>{% endif %}
+<div id="exec-events">{% for event in execution_events %}<div class="small">{{ event.at }} · {{ event.stage }} · {{ event.code }}{% if event.device %} · {{ event.device_name|default:event.device }}{% endif %}{% if event.description %} — {{ event.description }}{% endif %}</div>{% endfor %}</div>
+{% if execution_history|length > 1 %}<details><summary>Execution history</summary>{% for e in execution_history %}<div>{% if e.rollback_of_id %}Rollback{% else %}Execution{% endif %} #{{ e.pk }} · {{ e.get_status_display }} · {{ e.mode }} · {{ e.created_at }}{% if e.rollback_of_id %} · Reverses #{{ e.rollback_of_id }}{% endif %}</div>{% endfor %}</details>{% endif %}
+{% if can_cancel_execution %}<form id="exec-cancel-queued" method="post" class="mt-2" action="{% url 'plugins:netbox_l2_topology:execution-cancel' pk=change_plan.pk %}">{% csrf_token %}<label class="form-check"><input type="checkbox" class="form-check-input" name="confirm" value="1" required>Cancel this queued execution (read-only collections may finish).</label><button class="btn btn-sm btn-outline-danger">Cancel queued execution</button></form>{% endif %}
+{% if execution_active %}<a href="" class="btn btn-sm btn-outline-secondary mt-2">Refresh</a>
+<script>
+(function(){
+ const state=document.getElementById('exec-state'), events=document.getElementById('exec-events');
+ const initialStatus="{{ execution.status|escapejs }}";
+ async function poll(){
+ try {
+  const r=await fetch("{% url 'plugins:netbox_l2_topology:execution-status' pk=change_plan.pk %}",{credentials:'same-origin',cache:'no-store'});
+  if(!r.ok)throw Error('status');const d=await r.json();
+  if(d.id!=={{ execution.pk }}){location.reload();return;}
+  if(initialStatus==='queued'&&d.status!=='queued'){location.reload();return;}
+  state.textContent=d.status;
+  events.replaceChildren(...d.events.map(e=>{const row=document.createElement('div');row.className='small';row.textContent=e.at+' · '+(e.stage||'')+' · '+e.code+(e.device?' · '+(e.device_name||('Device #'+e.device)):'')+(e.description?' — '+e.description:'');return row;}));
+  if(d.done){location.reload();return;}
+ }catch(e){state.textContent='Status unavailable — refresh';}
+ setTimeout(poll,5000);
+ }
+ setTimeout(poll,2000);
+})();
+</script>{% endif %}
+{% endif %}
+{% if can_execute %}
+<form method="post" action="{% url 'plugins:netbox_l2_topology:execution-enqueue' pk=change_plan.pk %}">{% csrf_token %}
+<input type="hidden" name="digest" value="{{ change_plan.digest }}">
+<p class="small {% if live_enabled %}text-warning{% else %}text-muted{% endif %} mb-2">{% if live_enabled %}Apply changes and saves the reviewed configuration; selected access ports may lose connectivity. {% endif %}Run checks only does not change switch configuration.</p>
+{% if execution_cx_route and live_enabled %}<label class="form-check mb-2"><input type="checkbox" class="form-check-input" name="cx_confirm" value="1">Confirm all reviewed changes, including implicit membership on off-path trunks.</label>{% endif %}
+<button class="btn btn-outline-primary" type="submit" name="mode" value="check">Run checks only</button>
+{% if live_enabled %}<button class="btn btn-danger" type="submit" name="mode" value="live">{% if change_plan.status == 'draft' %}Approve &amp; Apply{% else %}Apply approved plan{% endif %}</button>{% else %}<span class="small text-muted ms-2">{% if execution_check_only %}Live writes disabled for AOS-CX routes.{% else %}Live writes disabled in NetBox.{% endif %}</span>{% endif %}
+</form>{% endif %}
+{% if can_rollback %}
+<hr>
+<h4>Rollback Execution #{{ rollback_source.pk }}</h4>
+<p class="small text-warning">Restore the original configuration using reviewed inverse commands, destination to source. Any RAW drift blocks rollback. Selected access ports may lose connectivity.</p>
+<form method="post" action="{% url 'plugins:netbox_l2_topology:execution-enqueue' pk=change_plan.pk %}">{% csrf_token %}
+<input type="hidden" name="digest" value="{{ change_plan.digest }}">
+<input type="hidden" name="rollback_of" value="{{ rollback_source.pk }}">
+<button class="btn btn-outline-primary" type="submit" name="mode" value="check">Check rollback</button>
+{% if execution_cx_route and rollback_live_enabled %}<label class="form-check mb-2"><input type="checkbox" class="form-check-input" name="cx_confirm" value="1">Confirm restoration on every route device, including implicit membership.</label>{% endif %}
+{% if rollback_live_enabled %}<button class="btn btn-danger" type="submit" name="mode" value="live">Execute rollback</button>{% else %}<span class="small text-muted ms-2">Live writes disabled in NetBox.</span>{% endif %}
+</form>
+{% elif rollback_source and not rollback_source.post_state %}
+<p class="small text-muted mt-3">Rollback unavailable: historical execution has no pinned post-Apply evidence.</p>
+{% endif %}
+</div></div>{% endif %}

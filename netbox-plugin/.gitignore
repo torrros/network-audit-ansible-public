@@ -1,0 +1,48 @@
+# Secrets
+.env
+.env.*
+!.env.example
+secrets/
+.secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*passwords*.json
+*credentials*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Backups and historical code
+l2_v04_backup/
+*.bak
+*.backup
+*.before-*
+*.before_*
+*.pre-v*
+*.tar
+*.tar.gz
+*.zip
+
+# Database and runtime
+*.dump
+*.sql
+*.sqlite3
+*.log
+logs/
+outputs/
+
+# Editors
+.vscode/
+.idea/
+.DS_Store

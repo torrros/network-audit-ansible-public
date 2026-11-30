@@ -1,0 +1,66 @@
+---
+# Read-only evidence only; deliberately no Apply, save or config module.
+- name: Probe one AOS-CX VLAN candidate without writes
+  hosts: aruba_6000
+  gather_facts: false
+  vars:
+    ansible_connection: ansible.netcommon.network_cli
+    ansible_network_os: arubanetworks.aoscx.aoscx
+    ansible_host_key_checking: true
+    ansible_paramiko_host_key_auto_add: false
+    ansible_network_cli_ssh_type: paramiko
+    ansible_command_timeout: 90
+    base_read_commands:
+      - no page
+      - show running-config
+      - show system
+      - show version
+      - show ssh authentication-method
+      - show vlan
+      - show interface brief
+      - checkpoint diff startup-config running-config
+    full_only_commands:
+      - show capacities-status vlan-count
+      - show lldp neighbor-info
+      - show lldp neighbor-info detail
+    read_commands: "{{ base_read_commands + (full_only_commands if (full_evidence | default(true) | bool) else []) }}"
+  tasks:
+    - name: Require a single literal inventory target
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - probe_file is defined
+      no_log: true
+    - name: Read live CX evidence
+      arubanetworks.aoscx.aoscx_command:
+        commands: "{{ read_commands }}"
+      register: cli
+      changed_when: false
+      no_log: true
+    - name: Require complete capture
+      ansible.builtin.assert:
+        that:
+          - cli.stdout | length == read_commands | length
+          - "'Current configuration:' in cli.stdout[1]"
+          - "'AOS-CX' in cli.stdout[3]"
+          - "not (full_evidence | default(true) | bool) or 'LLDP Neighbor Information' in cli.stdout[-2]"
+          - "not (full_evidence | default(true) | bool) or 'LLDP Neighbor Information' in cli.stdout[-1]"
+      no_log: true
+    - name: Store private probe on controller
+      ansible.builtin.copy:
+        dest: "{{ probe_file }}"
+        mode: '0600'
+        content: "{{ {
+          'schema_version': 1,
+          'platform': 'aruba_aoscx',
+          'inventory_name': inventory_hostname,
+          'management_ip': ansible_host,
+          'netbox_model': netbox_model,
+          'collected_utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+          'scan_complete': (full_evidence | default(true) | bool),
+          'evidence_profile': ('full' if (full_evidence | default(true) | bool) else 'reduced'),
+          'commands': dict(read_commands | zip(cli.stdout))
+        } | to_nice_json }}"
+      delegate_to: localhost
+      changed_when: false
+      no_log: true

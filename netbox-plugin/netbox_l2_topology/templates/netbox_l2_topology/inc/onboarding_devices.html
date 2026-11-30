@@ -1,0 +1,51 @@
+  <div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">{% if not session or existing_session %}Existing Devices{% else %}3–5. Imported / matched devices{% endif %}</h3></div>
+    {% if not session %}
+    <form method="get" class="card-body d-flex flex-wrap align-items-end gap-2">
+      <div><label class="form-label" for="device-search">Search name, IP, model or site</label><input class="form-control" id="device-search" name="q" value="{{ q }}" placeholder="example-switch, 192.0.2.10"></div>
+      <div><label class="form-label" for="platform-filter">Platform</label><select id="platform-filter" name="platform" class="form-select">
+        <option value="">All supported platforms</option>
+        <option value="aruba_aoss" {% if platform_filter == 'aruba_aoss' %}selected{% endif %}>Aruba 2530</option>
+        <option value="aruba_aoscx" {% if platform_filter == 'aruba_aoscx' %}selected{% endif %}>Aruba 6000</option>
+        <option value="cisco_ios" {% if platform_filter == 'cisco_ios' %}selected{% endif %}>Cisco IOS</option>
+      </select></div>
+      <button class="btn btn-outline-primary">Filter</button>
+      <a class="btn btn-outline-secondary" href="{% url 'plugins:netbox_l2_topology:add-devices' %}">Clear</a>
+    </form>
+    {% endif %}
+    <form id="device-operations" method="post">{% csrf_token %}
+      <div class="card-body py-2 d-flex gap-2 align-items-center flex-wrap">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-selection="all" {% if active %}disabled{% endif %}>Select displayed (max 200)</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-selection="none" {% if active %}disabled{% endif %}>Clear selection</button>
+        <span class="text-muted ms-auto" data-selection-count aria-live="polite">0 selected / {{ devices|length }} devices</span>
+      </div>
+      <div class="table-responsive"><table class="table table-vcenter table-striped mb-0">
+        <thead><tr><th>Select</th><th>Device</th><th>IP</th><th>Model / platform</th><th>SSH</th><th>Config</th><th>LLDP</th></tr></thead>
+        <tbody>{% for d in devices %}
+        <tr><td>{% if d.bootstrap_platform or d.supported or d.lldp_supported %}<input class="form-check-input" type="checkbox" name="device" value="{{ d.id }}" aria-label="Select {{ d.name }}" data-ops="{% if d.bootstrap_platform %}bootstrap-test {% endif %}{% if d.bootstrap_apply_supported %}bootstrap-apply {% endif %}{% if d.supported %}configs {% endif %}{% if d.lldp_supported %}lldp{% endif %}">{% endif %}</td>
+          <td><a href="{% url 'dcim:device' pk=d.id %}">{{ d.name }}</a></td><td>{{ d.ip }}</td><td>{{ d.model }}<small class="d-block text-muted">{{ d.platform_label }}{% if d.site %} · {{ d.site }}{% endif %}</small></td>
+          {% if d.bootstrap_platform %}<td>{{ d.ssh_status|default:"Not requested" }}{% if d.bootstrap_platform == "cisco_ios" %}<br><small class="text-muted">Test only</small>{% endif %}</td>{% else %}<td>Unsupported</td>{% endif %}
+          {% if d.supported %}<td>{{ d.config_status|default:"Not requested" }}</td>{% else %}<td>Unsupported</td>{% endif %}
+          {% if d.lldp_supported %}<td>{{ d.lldp_status|default:"Not requested" }}</td>{% else %}<td>Unsupported</td>{% endif %}</tr>
+        {% empty %}<tr><td colspan="7">No eligible devices in this view. Clear filters or use Discovery to import new devices.</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <div class="card-body">
+        <p class="text-muted">Already registered devices can be managed without a new discovery. Aruba 2530 / 6000: SSH, configuration and LLDP. Cisco 2960 pilot: Test SSH and read-only configuration collection; PASSWORD_READY is a successful read-only result. Deselect Cisco before Bootstrap Apply or LLDP Sync.</p>
+        <label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="confirm" value="yes"> Confirm SSH authentication changes for Bootstrap Apply, or NetBox topology/interface writes for LLDP Sync.</label>
+        {% if not bootstrap_server_enabled %}
+        <p class="text-warning">SSH Bootstrap Apply is disabled by the NetBox server policy. VLAN execution mode is independent.</p>
+        {% elif not bootstrap_controller_ready %}
+        <p class="text-warning">No recent live SSH Bootstrap controller poll. Start the controller with Bootstrap enabled; VLAN mode can remain check.</p>
+        {% else %}
+        <p class="text-muted">SSH Bootstrap Apply is enabled independently of VLAN execution. Select only eligible Aruba devices and confirm.</p>
+        {% endif %}
+        <div class="d-flex flex-wrap gap-2">
+          <button class="btn btn-outline-primary" name="operation" value="bootstrap-test" data-device-operation="bootstrap-test" {% if active or not devices %}disabled data-policy-disabled="true"{% endif %}>Test SSH</button>
+          <button class="btn btn-warning" name="operation" value="bootstrap-apply" data-device-operation="bootstrap-apply" {% if active or not can_bootstrap_apply %}disabled data-policy-disabled="true"{% endif %}>Apply Bootstrap</button>
+          <button class="btn btn-primary" name="operation" value="configs" data-device-operation="configs" {% if active or not devices %}disabled data-policy-disabled="true"{% endif %}>Collect &amp; Parse Configurations</button>
+          <button class="btn btn-primary" name="operation" value="lldp" data-device-operation="lldp" {% if active or not devices %}disabled data-policy-disabled="true"{% endif %}>Collect &amp; Sync LLDP</button>
+        </div>
+              <p class="text-muted small mt-2 mb-0" data-selection-hint aria-live="polite"></p>
+      </div>
+    </form>
+  </div>

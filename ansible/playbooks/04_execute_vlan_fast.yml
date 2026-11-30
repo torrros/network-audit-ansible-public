@@ -1,0 +1,177 @@
+---
+# F5 opt-in single-target variant: vendor configuration and save unchanged.
+- name: Probe or execute one explicitly approved Aruba VLAN change
+  hosts: aruba_2530
+  gather_facts: false
+  vars:
+    ansible_connection: ansible.netcommon.network_cli
+    ansible_network_os: arubanetworks.aos_switch.arubaoss
+    ansible_command_timeout: 90
+    ansible_persistent_log_messages: false
+    ansible_buffer_read_timeout: 0.1
+    ansible_host_key_checking: true
+    ansible_network_cli_ssh_type: paramiko
+    ansible_paramiko_host_key_auto_add: false
+    # Explicit allowlist matching planner.execution.CLEAN_MESSAGES.
+    execution_evidence_commands: >-
+      {{ ['show system'] +
+         (['show vlans', 'show interfaces brief',
+           'show lldp info remote-device']
+          if (full_evidence | default(true) | bool) else []) +
+         (['show lldp info remote-device detail']
+          if (full_evidence | default(true) | bool) and (bulk_lldp | default(true) | bool) else []) }}
+    execution_detail_ports: >-
+      {{ (route_ports | default([]))
+         if (full_evidence | default(true) | bool) and not (bulk_lldp | default(true) | bool) else [] }}
+    execution_detail_commands: >-
+      {{ execution_detail_ports | map('regex_replace', '^', 'show lldp info remote-device ') | list }}
+    execution_all_evidence_commands: >-
+      {{ execution_evidence_commands + execution_detail_commands }}
+    guard_commands: >-
+      {{ ['no page', 'show running-config'] +
+         (['show config status'] if phase not in ['save', 'save_probe'] else []) }}
+    post_write_commands: >-
+      {{ ['no page', 'show running-config', 'show config status'] }}
+    clean_config_status:
+      - 'Running configuration is the same as the startup configuration.'
+      - 'The running configuration matches the saved configuration.'
+  tasks:
+    - name: Require one host and explicit controller parameters
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - phase in ['probe_check', 'apply_probe', 'save_probe']
+          - probe_file is defined
+          - expected_hash is defined
+          - not (minimal_save | default(false) | bool) or (phase == 'save_probe' and not (full_evidence | default(true) | bool) and not ansible_check_mode)
+          - phase == 'probe' or expected_hash | length == 64
+          - phase not in ['check', 'apply', 'probe_check', 'apply_probe'] or approved_commands | length > 0
+          - phase not in ['apply', 'save', 'apply_probe', 'save_probe'] or live_authorized | default(false) | bool
+      no_log: true
+
+    - name: Read current running configuration and save status
+      nb_phase_read:
+        platform: aruba_aoss
+        commands: "{{ guard_commands }}"
+      register: guard
+      changed_when: false
+      no_log: true
+
+    - name: Check exact running configuration before any write
+      ansible.builtin.assert:
+        that:
+          - guard.stdout | length == guard_commands | length
+          - "'Running configuration:' in guard.stdout[1]"
+          - phase in ['probe', 'probe_check'] or (guard.stdout[1] | hash('sha256')) == expected_hash
+          - phase not in ['check', 'apply', 'apply_probe'] or (guard.stdout[2] | trim) in clean_config_status
+      no_log: true
+
+    - name: Simulate or apply exact approved commands
+      arubanetworks.aos_switch.arubaoss_config:
+        lines: "{{ approved_commands }}"
+        match: none
+        replace: line
+        backup: false
+        save_when: never
+      check_mode: "{{ phase in ['check', 'probe_check'] }}"
+      when: >-
+        phase in ['check', 'apply', 'apply_probe'] or
+        (phase == 'probe_check' and (guard.stdout[1] | hash('sha256')) == expected_hash
+        and (guard.stdout[2] | trim) in clean_config_status)
+      register: applied
+      no_log: true
+
+    - name: Require module to preserve exact command order
+      ansible.builtin.assert:
+        that:
+          - applied.commands == approved_commands
+      when: >-
+        phase in ['check', 'apply', 'apply_probe'] or
+        (phase == 'probe_check' and (guard.stdout[1] | hash('sha256')) == expected_hash
+        and (guard.stdout[2] | trim) in clean_config_status)
+      no_log: true
+
+    - name: Profile write memory only
+      arubanetworks.aos_switch.arubaoss_command:
+        commands:
+          - write memory
+      when: phase == 'save_probe'
+      no_log: true
+
+    - name: Read post-write running configuration and save status
+      # Read-only, after the separately authorized vendor save task.
+      nb_phase_read:
+        platform: aruba_aoss
+        commands: "{{ post_write_commands }}"
+      register: post_guard
+      when: phase in ['apply_probe', 'save_probe']
+      changed_when: false
+      no_log: true
+
+    - name: Validate post-write capture
+      ansible.builtin.assert:
+        that:
+          - (post_guard.stdout | length) == (post_write_commands | length)
+          - "'Running configuration:' in post_guard.stdout[-2]"
+          - phase != 'save_probe' or (post_guard.stdout[-1] | trim) in clean_config_status
+          - phase != 'save_probe' or (post_guard.stdout[-2] | hash('sha256')) == expected_hash
+      when: phase in ['apply_probe', 'save_probe']
+      no_log: true
+
+    - name: Read live VLAN and interface evidence
+      nb_phase_read:
+        platform: aruba_aoss
+        commands: "{{ execution_all_evidence_commands }}"
+      register: evidence
+      when: phase in ['probe', 'probe_check', 'apply_probe', 'save_probe'] and not (minimal_save | default(false) | bool)
+      changed_when: false
+      no_log: true
+
+    - name: Require complete live evidence
+      ansible.builtin.assert:
+        that:
+          - (evidence.stdout | length) == (execution_all_evidence_commands | length)
+          - (evidence.stdout | select('string') | list | length) == (execution_all_evidence_commands | length)
+          - (evidence.stdout | reject('equalto', '') | list | length) == (execution_all_evidence_commands | length)
+      when: phase in ['probe', 'probe_check', 'apply_probe', 'save_probe'] and not (minimal_save | default(false) | bool)
+      no_log: true
+
+    - name: Store private probe on controller
+      nb_phase_store:
+        content: "{{ {
+          'platform': 'aruba_aoss',
+          'check_mode_ok': (phase == 'probe_check' and not (applied.skipped | default(false)) and
+                            (applied.commands | default([])) == approved_commands),
+          'inventory_name': inventory_hostname,
+          'management_ip': ansible_host,
+          'collected_utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+          'commands': {
+            'show running-config': (post_guard.stdout[-2] if phase in ['apply_probe', 'save_probe'] else guard.stdout[1]),
+            'show config status': (post_guard.stdout[-1] if phase in ['apply_probe', 'save_probe'] else guard.stdout[2]),
+            'details': dict(execution_detail_ports |
+                            zip(evidence.stdout[(execution_evidence_commands | length):]))
+          } | combine(dict(execution_evidence_commands | zip(evidence.stdout)))
+        } | to_nice_json }}"
+      when: phase in ['probe', 'probe_check', 'apply_probe', 'save_probe'] and not (minimal_save | default(false) | bool)
+      no_log: true
+      changed_when: false
+
+
+    - name: Store private minimal save proof
+      nb_phase_store:
+        content: "{{ {
+          'platform': 'aruba_aoss',
+          'evidence_profile': 'minimal-save',
+          'scan_complete': false,
+          'inventory_name': inventory_hostname,
+          'management_ip': ansible_host,
+          'collected_utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+          'commands': {
+            'no page': post_guard.stdout[-3],
+            'show running-config': post_guard.stdout[-2],
+            'show config status': post_guard.stdout[-1]
+          }
+        } | to_nice_json }}"
+      when: phase == 'save_probe' and (minimal_save | default(false) | bool)
+      changed_when: false
+      no_log: true

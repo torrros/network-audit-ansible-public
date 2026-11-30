@@ -1,0 +1,67 @@
+---
+# Standalone C2 pilot; invoked with a private, single-host inventory.
+- name: Collect classic Catalyst 2960 read-only evidence
+  hosts: cisco_2960
+  gather_facts: false
+  vars:
+    ansible_connection: ansible.netcommon.network_cli
+    ansible_network_os: cisco.ios.ios
+    ansible_network_cli_ssh_type: paramiko
+    ansible_host_key_checking: true
+    ansible_paramiko_host_key_auto_add: false
+    ansible_command_timeout: 90
+    read_commands:
+      - show privilege
+      - show running-config
+      - show startup-config
+      - show version
+      - show inventory
+      - show vlan brief
+      - show interfaces trunk
+      - show interfaces status
+      - show interfaces switchport
+      - show spanning-tree summary
+      - show etherchannel summary
+      - show vtp status
+      - show ip dhcp snooping
+      - show ip ssh
+  tasks:
+    - name: Validate private single host invocation
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - ansible_password is defined
+          - snapshot_root is defined
+          - inventory_hostname is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
+      no_log: true
+    - name: Read Cisco evidence
+      cisco.ios.ios_command:
+        commands: "{{ read_commands }}"
+      register: cli
+      changed_when: false
+      no_log: true
+    - name: Check completeness
+      ansible.builtin.assert:
+        that:
+          - cli.stdout | length == read_commands | length
+          - "'Current privilege level is 15' in cli.stdout[0]"
+          - "'Current configuration' in cli.stdout[1]"
+          - "'C2960 Software' in cli.stdout[3]"
+      no_log: true
+    - name: Ensure private output directory
+      ansible.builtin.file:
+        path: "{{ snapshot_root }}/{{ inventory_hostname }}"
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+    - name: Save private original capture
+      ansible.builtin.copy:
+        dest: "{{ snapshot_root }}/{{ inventory_hostname }}/{{ lookup('pipe', 'date -u +%Y%m%dT%H%M%S%N') }}Z.json"
+        mode: '0600'
+        content: "{{ {'schema_version': 1, 'platform': 'cisco_ios',
+          'inventory_name': inventory_hostname, 'management_ip': ansible_host,
+          'netbox_model': netbox_model, 'collected_utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+          'commands': dict(read_commands | zip(cli.stdout))} | to_nice_json }}"
+      delegate_to: localhost
+      changed_when: false
+      no_log: true

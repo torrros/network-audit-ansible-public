@@ -1,0 +1,378 @@
+{% extends 'base/layout.html' %}
+{% block title %}Logical L2 topology{% endblock %}
+{% block content %}
+<div class="container-xl">
+  <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-3">
+    <div>
+      <h2 class="mb-1">Logical L2 topology</h2>
+      <div class="text-muted">{{ edge_count }} logical links · Topology independent of DCIM cables</div>
+    </div>
+    <div class="d-flex gap-2">
+      <a class="btn btn-outline-secondary" href="{{ site_overview_url }}">{% if selected_site_slug %}Site overview{% else %}Full map{% endif %}</a>
+      <a class="btn btn-outline-primary" href="{% url 'plugins:netbox_l2_topology:links' %}">Links table</a>
+      {% if planner_allowed %}{% if planner_mode %}<a class="btn btn-outline-secondary" href="{{ site_overview_url }}">Exit VLAN Planner</a>{% else %}<a class="btn btn-primary" href="{{ planner_entry_url }}">VLAN Planner</a>{% endif %}{% endif %}
+    </div>
+  </div>
+  <!-- Site topology filters -->
+  <form method="get"
+        action="{% url 'plugins:netbox_l2_topology:map' %}"
+        class="card mb-3">
+
+    <div class="card-body">
+      {% if planner_mode %}<input type="hidden" name="planner" value="1">{% endif %}
+      <div class="row g-3 align-items-end">
+
+        <div class="col-12 col-md-5">
+          <label for="l2-site" class="form-label">
+            Network site
+          </label>
+
+          <select id="l2-site"
+                  name="site"
+                  class="form-select">
+
+            <option value="">All sites</option>
+
+            {% for site in sites %}
+              <option value="{{ site.slug }}"
+                {% if site.slug == selected_site_slug %}selected{% endif %}>
+                {{ site.name }} ({{ site.slug }})
+              </option>
+            {% endfor %}
+
+          </select>
+        </div>
+
+        <div class="col-12 col-md-4">
+          <label class="form-check">
+            <input type="checkbox"
+                   class="form-check-input"
+                   name="external"
+                   value="1"
+                   {% if show_external %}checked{% endif %}>
+            <span class="form-check-label">
+              Show external neighbors
+            </span>
+          </label>
+          <div class="form-hint">
+            Include connections to devices in other sites.
+          </div>
+        </div>
+
+        <div class="col-12 col-md-3 d-flex gap-2">
+          <button type="submit"
+                  class="btn btn-primary">
+            Apply
+          </button>
+
+          <a href="{% url 'plugins:netbox_l2_topology:map' %}"
+             class="btn btn-outline-secondary">
+            Reset
+          </a>
+        </div>
+
+      </div>
+
+      {% if can_overlay %}<div class="mt-3 d-flex gap-2 align-items-center"><label for="l2-vid">VLAN overlay</label><input id="l2-vid" name="vid" type="number" min="1" max="4094" class="form-control w-auto" value="{{ vlan_overlay|default_if_none:'' }}" placeholder="Off"><span class="text-muted small">Clear the field to return to normal view.</span></div>{% endif %}
+      {% if focused %}<input type="hidden" name="device" value="{{ focused }}">{% endif %}
+      {% if selected_site_slug %}
+        <div class="mt-3 text-muted small">
+          Active site:
+          <strong>{{ selected_site_name }}</strong>
+          ({{ selected_site_slug }})
+          {% if show_external %}
+            · External neighbors included
+          {% else %}
+            · Internal links and unresolved neighbors
+          {% endif %}
+        </div>
+      {% endif %}
+
+    </div>
+  </form>
+
+  {% if planner_mode %}{% include 'netbox_l2_topology/inc/planner_controls.html' %}{% endif %}
+  {% if vlan_overlay %}
+  <div class="alert alert-info">VLAN {{ vlan_overlay }} · Observed port membership, not live forwarding. Snapshots may be old or captured at different times. Link evidence remains in tooltips and table; unknown is not absence.</div>
+  <div class="d-flex gap-3 flex-wrap small mb-3"><span style="color:#27b48f">● Tagged both</span><span style="color:#64a9ed">● Untagged both</span><span style="color:#e4ad4b">● Mismatch</span><span style="color:#8796a6">● Unknown</span><span style="color:#52606d">● Not listed both</span><span style="color:#e27373">● Admin disabled</span></div>
+  {% else %}
+  <div class="d-flex gap-3 flex-wrap small mb-3">
+    <span><span style="color:#27b48f">●</span> Reciprocal / verified</span>
+    <span><span style="color:#e4ad4b">●</span> One-way / candidate</span>
+    <span><span style="color:#90a9ce">●</span> Manual</span>
+    <span><span style="color:#e27373">●</span> Conflict / disabled</span>
+  </div>{% endif %}
+  <div class="card mb-3">
+    <div class="card-header d-flex gap-2 align-items-center flex-wrap">
+      <strong>Network diagram</strong>
+      {% if planner_mode %}<span class="text-info">Planner mode · click a switch to select</span><span class="small text-muted">Cyan thick line = selected path · dashed red = Automation OFF</span>{% endif %}
+      {% if can_edit_map %}
+      <div id="l2-layout-toolbar"
+           data-url="{% url 'plugins:netbox_l2_topology:map-save-layout' %}"
+           data-device-url="{% url 'plugins:netbox_l2_topology:map-edit-device' %}"
+           data-create-link-url="{% url 'plugins:netbox_l2_topology:map-create-link' %}"
+           data-ports-url="{% url 'plugins:netbox_l2_topology:device-ports' %}"
+           data-site="{{ selected_site_slug }}"
+           data-external="{{ show_external|yesno:'true,false' }}"
+           class="d-flex gap-2 align-items-center flex-wrap">
+        <form class="d-none">{% csrf_token %}</form>
+        <button id="l2-edit" class="btn btn-sm btn-outline-primary" type="button">Edit mode</button>
+        <button id="l2-save" class="btn btn-sm btn-success d-none" type="button" disabled>Save layout</button>
+        <button id="l2-cancel" class="btn btn-sm btn-outline-secondary d-none" type="button">Cancel</button>
+        <div id="l2-device-controls" class="w-100 d-none mt-2">
+          <div class="d-flex flex-wrap gap-2 align-items-center">
+
+            <select id="l2-add-device-select"
+                    class="form-select form-select-sm"
+                    style="max-width:280px"
+                    aria-label="Select a NetBox device to add">
+              <option value="">Select device...</option>
+              {% for device in addable_devices %}
+                <option value="{{ device.id }}">{{ device.label }}</option>
+              {% endfor %}
+            </select>
+
+            <button id="l2-add-device"
+                    class="btn btn-sm btn-outline-success"
+                    type="button">
+              + Add device
+            </button>
+
+            <select id="l2-remove-device-select"
+                    class="form-select form-select-sm"
+                    style="max-width:280px"
+                    aria-label="Select a mapped device to remove">
+              <option value="">Select mapped device...</option>
+              {% for node in map_nodes %}
+                {% if node.device_id %}
+                  <option value="{{ node.device_id }}">{{ node.name }}</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+
+            <button id="l2-remove-device"
+                    class="btn btn-sm btn-outline-danger"
+                    type="button">
+              Remove device
+            </button>
+
+          </div>
+        </div>
+
+
+
+        <button id="l2-add-link-toggle" type="button"
+                class="btn btn-sm btn-outline-primary d-none">
+          + Add link
+        </button>
+
+        <div id="l2-add-link-panel"
+             class="w-100 d-none border rounded p-3 mt-2">
+          <strong>Create manual L2 link</strong>
+
+          <div class="row g-2 mt-2">
+            {% for side in 'ab' %}
+            <div class="col-md-6">
+              <label class="form-label">Device {{ side|upper }}</label>
+              <select id="l2-new-device-{{ side }}" class="form-select">
+                <option value="">Select device...</option>
+                {% for node in map_nodes %}
+                  {% if node.device_id %}
+                  <option value="{{ node.device_id }}">{{ node.name }}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+
+              <label class="form-label mt-2">Interface {{ side|upper }}</label>
+              <select id="l2-new-port-{{ side }}" class="form-select">
+                <option value="">Select device first...</option>
+              </select>
+              <label class="form-label mt-2">
+                New interface {{ side|upper }} (if missing)
+              </label>
+              <input id="l2-new-port-name-{{ side }}"
+                     class="form-control"
+                     maxlength="64"
+                     placeholder="e.g. 25 or GigabitEthernet1/0/24">
+              <small class="text-muted">
+                Leave blank to use the selected interface.
+                A new interface will be created in NetBox if needed.
+              </small>
+            </div>
+            {% endfor %}
+
+            <div class="col-md-6">
+              <label class="form-label">Parent → Child</label>
+              <select id="l2-new-parent" class="form-select">
+                <option value="">Undetermined</option>
+                <option value="a">Device A → Device B</option>
+                <option value="b">Device B → Device A</option>
+              </select>
+            </div>
+
+            <div class="col-md-6">
+              <label class="form-label">Notes</label>
+              <input id="l2-new-notes" class="form-control"
+                     maxlength="2000" placeholder="Optional description">
+            </div>
+          </div>
+
+          <p class="small text-muted mt-2">
+            Manually approved · Manual lock enabled ·
+            Automation disabled
+          </p>
+
+          <div class="d-flex gap-2 mt-2">
+            <button id="l2-create-link" type="button"
+                    class="btn btn-sm btn-success">
+              Save link
+            </button>
+            <button id="l2-close-link" type="button"
+                    class="btn btn-sm btn-outline-secondary">
+              Cancel
+            </button>
+          </div>
+        </div>
+
+
+        {% if perms.netbox_l2_topology.delete_logicallink %}
+        <div id="l2-delete-controls" class="w-100 d-none mt-2">
+          <form method="post"
+                action="{% url 'plugins:netbox_l2_topology:link-delete' %}"
+                class="d-flex flex-wrap gap-2 align-items-center"
+                onsubmit="return confirm('Delete this logical link? An LLDP link may reappear after synchronization.');">
+            {% csrf_token %}
+            <input type="hidden" name="source" value="map">
+            <input type="hidden" name="site" value="{{ selected_site_slug }}">
+            <input type="hidden" name="external"
+                   value="{{ show_external|yesno:'1,0' }}">
+
+            <select name="link_id" required
+                    class="form-select form-select-sm"
+                    style="max-width:400px">
+              <option value="">Select link to delete...</option>
+              {% for edge in map_edges %}
+              <option value="{{ edge.id }}">
+                {{ edge.a_name }} / {{ edge.a_port }}
+                ↔ {{ edge.b_name }} / {{ edge.b_port }}
+                ({{ edge.status }})
+              </option>
+              {% endfor %}
+            </select>
+
+            <button type="submit"
+                    class="btn btn-sm btn-outline-danger">
+              Delete link
+            </button>
+          </form>
+        </div>
+        {% endif %}
+
+
+        <span id="l2-editor-status" class="small" role="status"></span>
+      </div>
+      {% endif %}
+      <div class="ms-auto d-flex gap-1">
+        <button id="l2-zoom-in" class="btn btn-sm btn-outline-secondary" type="button">+</button>
+        <button id="l2-zoom-out" class="btn btn-sm btn-outline-secondary" type="button">−</button>
+        <button id="l2-reset" class="btn btn-sm btn-outline-secondary" type="button">Fit</button>
+      </div>
+    </div>
+    <div class="card-body p-2">
+      <p class="small text-muted px-2 mb-2">Only stored LogicalLink pairs are drawn. Overlapping links are routed apart where space permits. Hover an edge to see both ports. Scroll to zoom; drag the background to pan.</p>
+      {% if planner_mode %}<div class="border rounded p-2 mb-2"><div id="vp-map-selection" class="small" role="status">Select a source or destination on the map.</div><span class="small text-muted" id="vp-map-hint">Find routes recalculates the path.</span></div>{% endif %}
+      <div id="l2-edge-info" class="border rounded p-2 mb-2 d-none" role="status">
+        <strong id="l2-edge-label"></strong><span class="ms-2 small" id="l2-edge-state"></span>
+        <a id="l2-edge-details" class="btn btn-sm btn-outline-primary ms-2" href="#">Details / edit link</a>
+        {% if planner_mode and planner_can_change %}<button id="l2-edge-select" type="button" class="btn btn-sm btn-outline-secondary ms-2" disabled>Select for bulk automation</button>{% endif %}
+      </div>
+      {% if map_nodes or can_edit_map %}
+      <div style="overflow:hidden;border-radius:8px;background:var(--tblr-bg-surface-secondary,#132132)">
+        <svg id="l2-map-svg" data-width="{{ map_width }}" data-height="{{ map_height }}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ map_width }} {{ map_height }}" role="img" aria-label="Logical switch adjacency" style="display:block;width:100%;height:780px;min-height:560px;touch-action:none;user-select:none">
+          <defs><marker id="l2-parent-arrow" markerWidth="12" markerHeight="10" refX="10" refY="5" orient="auto-start-reverse"><path d="M1 1L10 5L1 9" fill="none" stroke="#e0e9f0" stroke-width="1.5"/></marker><pattern id="l2-grid" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" fill="none" stroke="#637890" stroke-opacity=".12" stroke-width="1"/></pattern></defs>
+          <rect x="0" y="0" width="100%" height="100%" fill="url(#l2-grid)" pointer-events="none"/>
+          {% for edge in map_edges %}
+          <g class="l2-edge" role="button" tabindex="0" style="cursor:pointer" data-link-id="{{ edge.id }}" data-a="{{ edge.a_key }}" data-b="{{ edge.b_key }}" data-url="{{ edge.url }}" data-label="{{ edge.a_name }} / {{ edge.a_port }} ↔ {{ edge.b_name }} / {{ edge.b_port }}" data-status="{{ edge.status }}" data-automation="{{ edge.automation|yesno:'ON,OFF' }}">
+            <title>{{ edge.a_name }} · {{ edge.a_port }} ↔ {{ edge.b_name }} · {{ edge.b_port }} ({{ edge.status }} · Automation {{ edge.automation|yesno:"ON,OFF" }}){% if vlan_overlay %} · VLAN {{ vlan_overlay }}: {{ edge.vlan_a }} / {{ edge.vlan_b }} · {{ edge.vlan_state }}{% endif %}</title>
+            <path class="l2-edge-hit" d="M {{ edge.x1 }} {{ edge.y1 }} L {{ edge.x2 }} {{ edge.y2 }}" fill="none" stroke="transparent" stroke-width="18" pointer-events="stroke"/>
+            <path fill="none" class="l2-visible-line" data-base-stroke="{% if planner_mode and not edge.automation %}#d76a6a{% elif vlan_overlay %}{{ edge.vlan_color }}{% elif edge.status == 'verified' %}#27b48f{% elif edge.status == 'candidate' %}#e4ad4b{% elif edge.status == 'manual' %}#90a9ce{% else %}#e27373{% endif %}" data-base-width="{% if edge.status == 'verified' %}3.5{% else %}2.5{% endif %}" d="M {{ edge.x1 }} {{ edge.y1 }} L {{ edge.x2 }} {{ edge.y2 }}"
+              stroke="{% if planner_mode and edge.planner_selected %}#00dacc{% elif planner_mode and not edge.automation %}#d76a6a{% elif vlan_overlay %}{{ edge.vlan_color }}{% elif edge.status == 'verified' %}#27b48f{% elif edge.status == 'candidate' %}#e4ad4b{% elif edge.status == 'manual' %}#90a9ce{% else %}#e27373{% endif %}"
+              stroke-width="{% if planner_mode and edge.planner_selected %}6{% elif edge.status == 'verified' %}3.5{% else %}2.5{% endif %}" {% if edge.directed %}marker-{% if edge.parent_a %}end{% else %}start{% endif %}="url(#l2-parent-arrow)"{% endif %}
+              {% if edge.status == 'candidate' or planner_mode and not edge.automation %}stroke-dasharray="7 6"{% endif %} opacity=".9"/>
+          </g>
+          {% endfor %}
+          {% for node in map_nodes %}
+          <g class="l2-node" data-key="{{ node.key }}"
+             data-id="{{ node.device_id|default_if_none:'' }}"
+             data-x="{{ node.x }}" data-y="{{ node.y }}"
+             data-base-x="{{ node.x }}" data-base-y="{{ node.y }}">
+          <a {% if node.url %}href="{{ node.url }}"{% endif %}>
+            <title>{{ node.name }}{% if node.ip %} · {{ node.ip }}{% endif %} · {{ node.degree }} logical neighbors{% if node.unknown %} · unresolved{% endif %}{% if vlan_overlay %} · VLAN {{ vlan_overlay }} {{ node.vlan_state }} · {{ node.vlan_date|default_if_none:"No snapshot" }}{% endif %}</title>
+            <rect class="l2-node-box" x="{{ node.x|add:-102 }}" y="{{ node.y|add:-26 }}" width="204" height="52" rx="9"
+              fill="{% if vlan_overlay %}{% if node.vlan_state == 'present' %}#145048{% elif node.vlan_state == 'unknown' %}#39424d{% else %}#263542{% endif %}{% elif node.unknown %}#57404b{% elif node.selected %}#174d74{% else %}#1c4356{% endif %}"
+              stroke="{% if planner_mode and node.planner_role == 'possible source' %}#27b48f{% elif planner_mode and node.planner_role == 'source · blocked' or planner_mode and node.planner_role == 'no approved path' %}#e4ad4b{% elif planner_mode and node.planner_role %}#00dacc{% elif node.selected %}#e4ad4b{% else %}#6aa7b7{% endif %}" stroke-width="{% if planner_mode and node.planner_role %}3{% elif node.selected %}3{% else %}1.5{% endif %}"/>
+            <rect x="{{ node.x|add:-102 }}" y="{{ node.y|add:-26 }}" width="5" height="52" rx="2" fill="{% if node.unknown %}#e27373{% else %}#35b5bb{% endif %}"/>
+            <text x="{{ node.x }}" y="{{ node.y|add:-12 }}" fill="#f5fbff" font-size="14" font-weight="700" text-anchor="middle" pointer-events="none">{{ node.name }}</text>
+            <text x="{{ node.x }}" y="{{ node.y|add:2 }}" fill="#b3d3df" font-size="11" text-anchor="middle" pointer-events="none">{% if node.ip %}{{ node.ip }}{% elif not node.unknown %}No visible primary IP{% else %}Unresolved neighbor{% endif %}</text>
+            <text class="l2-node-role" data-default="{% if vlan_overlay %}VLAN {{ vlan_overlay }} · {{ node.vlan_state }}{% else %}{{ node.degree }} L2 neighbor{{ node.degree|pluralize }}{% endif %}" x="{{ node.x }}" y="{{ node.y|add:17 }}" fill="#b3d3df" font-size="10" text-anchor="middle" pointer-events="none">{% if planner_mode and node.planner_role %}{{ node.planner_role }}{% elif vlan_overlay %}VLAN {{ vlan_overlay }} · {{ node.vlan_state }}{% else %}{{ node.degree }} L2 neighbor{{ node.degree|pluralize }}{% endif %}</text>
+          </a>
+          </g>
+          {% endfor %}
+        </svg>
+      </div>
+      {% else %}
+      <div class="alert alert-info m-2" role="status">
+        <strong>No stored logical links.</strong>
+        {% if selected_site_slug %}
+          There are no stored logical L2 links for
+          {{ selected_site_name }} with the selected filters.
+        {% else %}
+          No logical L2 links are available in the current data.
+        {% endif %}
+        This does not necessarily mean that physical
+        connections are absent.
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% if planner_mode %}{% include 'netbox_l2_topology/inc/planner_preview.html' %}{% endif %}
+  {% if planner_mode and planner_can_change %}{% include 'netbox_l2_topology/inc/automation_bulk.html' %}{% endif %}
+  <div class="card mb-3">
+    <div class="card-header"><strong>Port-to-port connections</strong></div>
+    <div class="table-responsive"><table class="table table-vcenter table-striped mb-0">
+      <thead><tr><th>Device</th><th>Local port</th><th>Neighbor</th><th>Neighbor port</th><th>Parent → Child</th><th>Evidence</th>{% if vlan_overlay %}<th>VLAN membership (local / remote)</th>{% endif %}<th>Automation</th><th></th></tr></thead>
+      <tbody>{% for edge in map_edges %}<tr>
+        <td>{{ edge.a_name }}{% if edge.a_ip %}<div class="small text-muted">{{ edge.a_ip }}</div>{% endif %}</td><td><code>{{ edge.a_port }}</code></td>
+        <td>{{ edge.b_name }}{% if edge.b_ip %}<div class="small text-muted">{{ edge.b_ip }}</div>{% endif %}</td><td><code>{{ edge.b_port }}</code></td>
+        <td>{% if edge.parent_a %}{{ edge.a_name }} → {{ edge.b_name }}{% elif edge.parent_b %}{{ edge.b_name }} → {{ edge.a_name }}{% else %}—{% endif %}</td>
+        <td>{% if edge.status == 'verified' %}<span class="badge bg-green-lt">Verified</span>{% elif edge.status == 'candidate' %}<span class="badge bg-yellow-lt">Candidate</span>{% else %}{{ edge.status }}{% endif %}</td>
+        {% if vlan_overlay %}<td>{{ edge.vlan_a }} / {{ edge.vlan_b }} · {{ edge.vlan_state }}</td>{% endif %}<td>{{ edge.automation|yesno:'yes,no' }}</td><td><a href="{{ edge.url }}">Details</a></td>
+      </tr>{% empty %}<tr><td colspan="{% if vlan_overlay %}9{% else %}8{% endif %}">No logical links.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</div>
+<script>
+(function () {
+ 'use strict';
+ const svg = document.getElementById('l2-map-svg'); if (!svg) return;
+ const v=svg.viewBox.baseVal, initial=[v.x,v.y,v.width,v.height]; let box=initial.slice(),drag=null;
+ function apply(){svg.setAttribute('viewBox',box.join(' '));}
+ function zoom(k){const mx=box[0]+box[2]/2,my=box[1]+box[3]/2;box[2]=Math.max(180,Math.min(initial[2]*5,box[2]*k));box[3]=box[2]*initial[3]/initial[2];box[0]=mx-box[2]/2;box[1]=my-box[3]/2;apply();}
+ document.getElementById('l2-zoom-in').addEventListener('click',()=>zoom(.8));
+ document.getElementById('l2-zoom-out').addEventListener('click',()=>zoom(1.25));
+ document.getElementById('l2-reset').addEventListener('click',()=>{box=initial.slice();apply();});
+ svg.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1.12:.88);},{passive:false});
+ svg.addEventListener('pointerdown',e=>{if(e.target.closest('a,.l2-edge'))return;drag={x:e.clientX,y:e.clientY,box:box.slice()};svg.setPointerCapture(e.pointerId);});
+ svg.addEventListener('pointermove',e=>{if(!drag)return;const r=svg.getBoundingClientRect();box[0]=drag.box[0]-(e.clientX-drag.x)*box[2]/r.width;box[1]=drag.box[1]-(e.clientY-drag.y)*box[3]/r.height;apply();});
+ svg.addEventListener('pointerup',()=>drag=null);svg.addEventListener('pointercancel',()=>drag=null);
+})();
+</script>
+{% include "netbox_l2_topology/inc/map_routes_script.html" %}
+{% include "netbox_l2_topology/inc/map_edge_script.html" %}
+{% if planner_mode %}{% include "netbox_l2_topology/inc/planner_script.html" %}{% else %}
+{% include "netbox_l2_topology/inc/editor_script.html" %}
+{% include "netbox_l2_topology/inc/editor_devices_script.html" %}
+{{ map_port_options|json_script:"l2-port-options" }}
+{% include "netbox_l2_topology/inc/editor_links_script.html" %}
+{% endif %}
+{% endblock %}

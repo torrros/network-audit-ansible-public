@@ -1,0 +1,28 @@
+<div id="vp-preview-container">
+{% if planner_selected %}
+<div class="card mb-3"><div class="card-header"><strong>Selected path — {{ planner_source_device.name }} → {{ planner_target_device.name }}</strong></div><div class="card-body">
+{% if planner_hidden_count %}<div class="alert alert-warning">{{ planner_hidden_count }} selected links are not visible in the current map scope or are hidden. See all hops below. <a href="{{ planner_full_url }}">Full map</a> (explicitly hidden links remain hidden).</div>{% endif %}
+{% if planner_path %}<div class="table-responsive"><table class="table table-sm"><thead><tr><th>From</th><th>To</th><th>Direction</th><th>Map</th></tr></thead><tbody>
+{% for hop in planner_path %}<tr><td>{{ hop.from_name }} · {{ hop.from_ip }} · port {{ hop.from_port }}</td><td>{{ hop.to_name }} · {{ hop.to_ip }} · port {{ hop.to_port }}</td><td>{{ hop.direction }}</td><td>{{ hop.visible|yesno:"Visible,Not visible" }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p>Local operation: no transit links.</p>{% endif %}
+{% for error in planner_target_errors %}<div class="text-warning">{{ error }}</div>{% endfor %}
+<form id="vp-port-form" method="get" action="{% url 'plugins:netbox_l2_topology:map' %}">
+<input type="hidden" name="planner" value="1"><input type="hidden" name="site" value="{{ selected_site_slug }}"><input type="hidden" name="external" value="{{ show_external|yesno:'1,0' }}">
+<input type="hidden" name="vid" value="{{ vlan_overlay }}"><input type="hidden" name="target" value="{{ planner_target }}"><input type="hidden" name="source" value="{{ planner_source }}"><input type="hidden" name="chosen" value="1"><input type="hidden" name="path" value="{{ planner_path_ids }}">
+<input type="hidden" name="new_source" value="{% if planner_new_source %}1{% else %}0{% endif %}"><input type="hidden" name="vlan_name" value="{{ planner_name }}">
+{% if planner_local %}<h4>Local VLAN ports</h4><p class="text-muted small">Select Untagged (U) or Tagged (T) on each port. Tagged adds membership without changing existing VLANs; peer switches are not configured. No known neighbor is not proof that a port is free. Untagged retains all access-port protections.</p>{% else %}<h4>Destination access ports</h4><p class="text-muted small">Select from the existing parsed port panel. No known neighbor is not proof that a port is free. Tagged, trusted, disabled, protected and known-link ports cannot be selected.</p>{% endif %}
+{% include 'netbox_l2_topology/inc/port_tiles.html' with panel_ports=planner_ports port_legend=planner_legend panel_mode='vlan' selecting=True local_select=planner_local %}
+<button class="btn btn-primary mt-3" type="submit" name="preview" value="1" {% if not planner_ports %}disabled{% endif %}>Generate preview</button>
+</form>
+</div></div>
+{% endif %}
+<div id="vp-generated-plan">
+{% include 'netbox_l2_topology/inc/plan_result.html' %}
+{% if preview_token %}
+<div class="card mb-3"><div class="card-body"><form method="post" action="{% url 'plugins:netbox_l2_topology:change-plan-save' %}">
+{% csrf_token %}<input type="hidden" name="preview_token" value="{{ preview_token }}">
+<button class="btn btn-primary" type="submit">Save draft plan</button>
+<span class="small text-muted ms-2">Saves this exact preview for review. Valid for 15 minutes. Does not execute.</span>
+</form></div></div>{% endif %}
+</div>
+</div>

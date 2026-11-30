@@ -1,0 +1,9 @@
+{% extends 'base/layout.html' %}
+{% block title %}Actual configuration snapshots{% endblock %}
+{% block content %}
+<div class="container-xl"><h2>Actual configurations</h2><p>Observed configuration history (up to three revisions after first RAW import).</p>
+<table class="table table-striped"><thead><tr><th>Device</th><th>Collected</th><th>Parser</th><th>VLANs</th><th>SHA256</th></tr></thead><tbody>
+{% for snap in snapshots %}<tr><td><a href="{% url 'dcim:device_actual_config' pk=snap.device_id %}?version={{ snap.pk }}">{{ snap.device.name }}</a></td><td>{{ snap.collected_at }}</td><td>{{ snap.parser_schema }}</td><td>{{ snap.normalized.vlans|length }}</td><td><code>{{ snap.source_hash|slice:':16' }}</code></td></tr>{% empty %}<tr><td colspan="5">No snapshots</td></tr>{% endfor %}</tbody></table>
+{% if is_paginated %}<nav>{% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}">Previous</a>{% endif %} Page {{ page_obj.number }} / {{ paginator.num_pages }} {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}">Next</a>{% endif %}</nav>{% endif %}
+</div>
+{% endblock %}

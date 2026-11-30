@@ -1,0 +1,18 @@
+---
+# Dynamic include (not a module loop): a failed block stops subsequent blocks.
+- name: Simulate or apply approved CX commands without saving
+  arubanetworks.aoscx.aoscx_config:
+    lines: "{{ cx_block }}"
+    match: none
+    replace: line
+    backup: false
+    save_when: never
+  check_mode: "{{ phase == 'probe_check' }}"
+  register: applied
+  no_log: true
+
+- name: Require module command order to equal approved sequence
+  ansible.builtin.assert:
+    that:
+      - applied.commands == cx_block
+  no_log: true

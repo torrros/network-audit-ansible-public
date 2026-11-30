@@ -1,0 +1,43 @@
+<script>
+(function () {
+  const root = document.getElementById('cfg-collection');
+  const state = document.getElementById('cfg-job-state');
+  const button = document.getElementById('cfg-collect-button');
+  const note = document.getElementById('cfg-poll-note');
+  const active = s => s === 'pending' || s === 'running';
+  if (!root || !state || !active(state.dataset.state)) return;
+  async function poll() {
+    try {
+      const url = new URL(root.dataset.statusUrl, location.origin);
+      url.searchParams.append('device', root.dataset.device);
+      const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store'});
+      if (!response.ok) throw new Error('Status unavailable');
+      const data = await response.json();
+      const job = data.jobs[root.dataset.device];
+      if (!job || job.id === null) throw new Error('Request missing');
+      state.dataset.state = job.status;
+      const date = new Date(job.requested_at).toLocaleString();
+      state.textContent = 'Last request #' + job.id + ': ' + job.label + ' · ' + date +
+        (job.result ? ' · ' + job.result : '');
+      if (button) button.disabled = active(job.status);
+      note.textContent = active(job.status) ? 'Auto-refresh active' : '';
+      if (!active(job.status)) {
+        if (job.status === 'succeeded' && root.dataset.current === '1') {
+          // A new revision may replace the selected latest ID. Follow the latest.
+          const page = new URL(location.href);
+          page.searchParams.delete('version');
+          page.searchParams.delete('compare');
+          page.searchParams.delete('download');
+          location.replace(page.toString());
+        }
+        return;
+      }
+    } catch (error) {
+      note.textContent = 'Status temporarily unavailable; retrying.';
+    }
+    setTimeout(poll, 5000);
+  }
+  note.textContent = 'Auto-refresh active';
+  setTimeout(poll, 1500);
+})();
+</script>

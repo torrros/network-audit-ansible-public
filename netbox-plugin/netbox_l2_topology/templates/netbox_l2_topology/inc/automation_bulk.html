@@ -1,0 +1,11 @@
+<div class="card mb-3" id="l2-automation-panel"><div class="card-header"><strong>Bulk link automation — current map</strong></div><div class="card-body">
+<p class="small text-muted">Select links here or click a map edge and select it. Only resolved, unambiguous, verified or manually locked numeric links are eligible. This changes the persistent Automation flag, not VLANs or switch configuration.</p>
+<form id="l2-automation-form" method="post" action="{% url 'plugins:netbox_l2_topology:map-automation' %}">
+{% csrf_token %}{% include 'netbox_l2_topology/inc/automation_return.html' %}
+<div class="d-flex gap-2 mb-2"><button id="l2-auto-off" type="button" class="btn btn-sm btn-outline-secondary">Select all eligible OFF</button><button id="l2-auto-clear" type="button" class="btn btn-sm btn-outline-secondary">Clear selection</button><span id="l2-auto-count" class="small text-muted align-self-center" role="status">0 selected</span></div>
+<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Select</th><th>Link</th><th>Status</th><th>Automation</th></tr></thead><tbody>
+{% for edge in map_edges %}<tr><td>{% if edge.automation_token %}<input type="checkbox" class="form-check-input l2-auto-check" name="link" value="{{ edge.automation_token }}" data-link-id="{{ edge.id }}" data-state="{{ edge.automation|yesno:'ON,OFF' }}" aria-label="Select link {{ edge.id }}">{% else %}—{% endif %}</td><td>{{ edge.a_name }} / {{ edge.a_port }} ↔ {{ edge.b_name }} / {{ edge.b_port }}</td><td>{{ edge.status }}{% if not edge.automation_eligible %} · <span class="text-warning">Ineligible</span>{% endif %}</td><td>{{ edge.automation|yesno:'ON,OFF' }} · <a href="{{ edge.url }}">Details</a></td></tr>{% empty %}<tr><td colspan="4">No visible links.</td></tr>{% endfor %}
+</tbody></table></div>
+<label class="form-check"><input class="form-check-input" type="checkbox" name="confirm" value="1" required>Confirm changing the persistent Automation flags of selected links.</label>
+<div class="d-flex gap-2"><button type="submit" name="action" value="enable" class="btn btn-outline-success">Enable selected</button><button type="submit" name="action" value="disable" class="btn btn-outline-danger">Disable selected</button></div>
+</form></div></div>

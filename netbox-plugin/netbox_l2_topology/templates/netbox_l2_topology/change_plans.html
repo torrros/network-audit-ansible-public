@@ -1,0 +1,9 @@
+{% extends 'base/layout.html' %}
+{% block title %}Change Plans{% endblock %}
+{% block content %}
+<div class="container-xl"><div class="d-flex justify-content-between"><h2>Change Plans</h2><a class="btn btn-outline-primary" href="{% url 'plugins:netbox_l2_topology:map' %}?planner=1">VLAN Planner</a></div>
+<p class="text-muted">Most recent 100 plans in your permitted history. Approval and execution are recorded separately.</p>
+<div class="card"><div class="table-responsive"><table class="table table-hover"><thead><tr><th>ID</th><th>VLAN</th><th>Status</th><th>Execution</th><th>Author</th><th>Created</th><th>Approved by</th><th>Approved at</th></tr></thead><tbody>
+{% for p in plans %}<tr><td><a href="{% url 'plugins:netbox_l2_topology:change-plan-detail' pk=p.pk %}">#{{ p.pk }}</a></td><td>{{ p.vlan }}</td><td>{{ p.get_status_display }}</td><td>{% if p.latest_execution %}#{{ p.latest_execution.pk }} · {{ p.latest_execution.get_status_display }} ({{ p.latest_execution.mode }}){% else %}—{% endif %}</td><td>{{ p.created_by }}</td><td>{{ p.created_at }}</td><td>{{ p.approved_by|default_if_none:"—" }}</td><td>{{ p.approved_at|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="8">No saved plans.</td></tr>{% endfor %}
+</tbody></table></div></div></div>
+{% endblock %}

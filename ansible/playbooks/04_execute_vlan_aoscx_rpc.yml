@@ -1,0 +1,152 @@
+---
+# F6 experimental CX write path: same guards and evidence; only live RPC operations differ.
+- name: Guarded AOS-CX VLAN phases
+  hosts: aruba_6000
+  gather_facts: false
+  vars:
+    ansible_connection: ansible.netcommon.network_cli
+    ansible_network_os: arubanetworks.aoscx.aoscx
+    ansible_host_key_checking: true
+    ansible_paramiko_host_key_auto_add: false
+    ansible_network_cli_ssh_type: paramiko
+    ansible_command_timeout: 90
+    ansible_persistent_log_messages: false
+    ansible_buffer_read_timeout: 0.1
+    guard_commands: "{{ ['no page', 'show running-config'] + (['checkpoint diff startup-config running-config'] if phase != 'save_probe' else []) }}"
+    base_read_commands:
+      - no page
+      - show running-config
+      - show system
+      - show version
+      - show ssh authentication-method
+      - show vlan
+      - show interface brief
+      - checkpoint diff startup-config running-config
+    full_only_commands:
+      - show capacities-status vlan-count
+      - show lldp neighbor-info
+      - show lldp neighbor-info detail
+    minimal_read_commands:
+      - no page
+      - show running-config
+      - checkpoint diff startup-config running-config
+    read_commands: "{{ minimal_read_commands if (minimal_save | default(false) | bool) else (base_read_commands + (full_only_commands if (full_evidence | default(true) | bool) else [])) }}"
+  tasks:
+    - name: Guarded CX operation
+      block:
+        - name: Require a single literal inventory target
+          ansible.builtin.assert:
+            that:
+              - ansible_play_hosts_all | length == 1
+              - probe_file is defined
+          no_log: true
+        - name: Require explicit phase authorization
+          ansible.builtin.assert:
+            that:
+              - phase in ['apply_probe', 'save_probe']
+              - expected_hash is match('^[0-9a-f]{64}$')
+              - phase == 'save_probe' or approved_blocks | length > 0
+              - phase != 'probe_check' or (full_evidence | default(true) | bool)
+              - not (minimal_save | default(false) | bool) or (phase == 'save_probe' and not (full_evidence | default(true) | bool))
+              - approved_blocks | flatten == approved_commands
+              - phase == 'probe_check' or (live_authorized | default(false) | bool and not ansible_check_mode)
+          no_log: true
+
+        - name: Re-read exact RAW and startup before any operation
+          nb_phase_read:
+            platform: aruba_aoscx
+            commands: "{{ guard_commands }}"
+          register: guard
+          changed_when: false
+          no_log: true
+
+        - name: Guard operation against current RAW
+          ansible.builtin.assert:
+            that:
+              - guard.stdout | length == guard_commands | length
+              - "'Current configuration:' in guard.stdout[1]"
+              - (guard.stdout[1] | hash('sha256')) == expected_hash
+              - phase == 'save_probe' or (guard.stdout[2] | trim) == 'No difference in configs.'
+          no_log: true
+
+        - name: Apply approved CX contexts through persistent CLI
+          nb_cx_write:
+            phase: apply_probe
+            live_authorized: "{{ live_authorized | bool }}"
+            blocks: "{{ approved_blocks }}"
+          register: applied
+          when: phase == 'apply_probe'
+          no_log: true
+
+        - name: Require RPC command order to equal approved sequence
+          ansible.builtin.assert:
+            that:
+              - applied.commands == approved_commands
+          when: phase == 'apply_probe'
+          no_log: true
+
+        - name: Profile write memory only
+          nb_cx_write:
+            phase: save_probe
+            live_authorized: "{{ live_authorized | bool }}"
+            blocks: []
+          when: phase == 'save_probe'
+          no_log: true
+
+        - name: Read live CX evidence
+          nb_phase_read:
+            platform: aruba_aoscx
+            commands: "{{ read_commands }}"
+          register: read_cli
+          changed_when: false
+          no_log: true
+
+        - name: Select fresh post-operation evidence
+          ansible.builtin.set_fact:
+            cli_stdout: "{{ read_cli.stdout }}"
+          no_log: true
+        - name: Require complete capture
+          ansible.builtin.assert:
+            that:
+              - cli_stdout | length == read_commands | length
+              - "'Current configuration:' in cli_stdout[1]"
+              - "(minimal_save | default(false) | bool) or 'AOS-CX' in cli_stdout[3]"
+              - "not (full_evidence | default(true) | bool) or 'LLDP Neighbor Information' in cli_stdout[-2]"
+              - "not (full_evidence | default(true) | bool) or 'LLDP Neighbor Information' in cli_stdout[-1]"
+          no_log: true
+        - name: Require check and save to preserve exact running RAW
+          ansible.builtin.assert:
+            that:
+              - (cli_stdout[1] | hash('sha256')) == expected_hash
+              - "(cli_stdout[2 if (minimal_save | default(false) | bool) else 7] | trim) == 'No difference in configs.'"
+          when: phase in ['probe_check', 'save_probe']
+          no_log: true
+        - name: Store private probe on controller
+          nb_phase_store:
+            content: "{{ {
+              'schema_version': 1,
+              'platform': 'aruba_aoscx',
+              'inventory_name': inventory_hostname,
+              'management_ip': ansible_host,
+              'netbox_model': netbox_model,
+              'collected_utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+              'scan_complete': (full_evidence | default(true) | bool),
+              'evidence_profile': ('minimal-save' if (minimal_save | default(false) | bool) else ('full' if (full_evidence | default(true) | bool) else 'reduced')),
+              'check_mode_ok': (phase == 'probe_check'),
+              'commands': dict(read_commands | zip(cli_stdout))
+            } | to_nice_json }}"
+          changed_when: false
+          no_log: true
+      rescue:
+        - name: Store only failing task name
+          ansible.builtin.copy:
+            dest: "{{ diagnostic_file }}"
+            mode: '0600'
+            content: "{{ ansible_failed_task.name }}"
+          delegate_to: localhost
+          no_log: true
+          when: diagnostic_file is defined
+        - name: Stop after failed phase
+          ansible.builtin.fail:
+            msg: "CX phase failed; no retry or automatic save"
+          no_log: true

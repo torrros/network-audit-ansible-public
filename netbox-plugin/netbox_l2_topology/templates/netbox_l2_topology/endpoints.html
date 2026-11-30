@@ -1,0 +1,6 @@
+{% extends 'base/layout.html' %}
+{% block title %}Discovered LLDP endpoints{% endblock %}
+{% block content %}
+<div class="container-xl"><h2>Unresolved neighbors</h2><table class="table table-striped"><thead><tr><th>Name</th><th>IP</th><th>Platform hint</th><th>First seen</th><th>Last seen</th></tr></thead><tbody>
+{% for ep in endpoints %}<tr><td>{{ ep.label }}</td><td>{{ ep.management_ip|default:'—' }}</td><td>{{ ep.platform_hint }}</td><td>{{ ep.first_seen }}</td><td>{{ ep.last_seen }}</td></tr>{% empty %}<tr><td colspan="5">No unresolved neighbors</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

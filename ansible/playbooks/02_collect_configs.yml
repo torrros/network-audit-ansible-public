@@ -1,0 +1,68 @@
+---
+# READ-ONLY Aruba AOS-Switch 2530 collector.
+# ansible-playbook -i ansible/inventory/inventory.py ansible/playbooks/02_collect_configs.yml --limit example-switch
+- name: Collect Aruba 2530 CLI snapshots (read only)
+  hosts: aruba_2530
+  gather_facts: false
+  strategy: linear
+  vars:
+    ansible_connection: ansible.netcommon.network_cli
+    ansible_network_os: arubanetworks.aos_switch.arubaoss
+    ansible_user: "{{ lookup('env', 'ANSIBLE_SSH_USER') | default('admin', true) }}"
+    ansible_ssh_private_key_file: "{{ lookup('env', 'ANSIBLE_SSH_KEY') | default(lookup('env', 'HOME') ~ '/.ssh/id_rsa', true) }}"
+    ansible_ssh_common_args: '-o StrictHostKeyChecking=yes -o IdentitiesOnly=yes'
+    ansible_command_timeout: 90
+    snapshot_root: "{{ playbook_dir }}/../../outputs/configs/raw"
+  tasks:
+    - name: Execute read-only CLI commands
+      arubanetworks.aos_switch.arubaoss_command:
+        commands:
+          - no page
+          - show running-config
+          - show system
+          - show version
+          - show authentication
+      register: cli
+      changed_when: false
+      no_log: true
+
+    - name: Reject obviously incomplete or incorrect running-config output
+      ansible.builtin.assert:
+        that:
+          - cli.stdout | length == 5
+          - "'Running configuration:' in cli.stdout[1]"
+          - "'hostname' in cli.stdout[1]"
+        fail_msg: "Incomplete/invalid show running-config capture on {{ inventory_hostname }}"
+      changed_when: false
+
+    - name: Ensure per-device local directory exists
+      ansible.builtin.file:
+        path: "{{ snapshot_root }}/{{ inventory_hostname | regex_replace('[^a-zA-Z0-9_.-]', '_') }}"
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+
+    - name: Save timestamped raw snapshot on controller
+      ansible.builtin.copy:
+        dest: "{{ snapshot_root }}/{{ inventory_hostname | regex_replace('[^a-zA-Z0-9_.-]', '_') }}/{{ lookup('pipe', 'date -u +%Y%m%dT%H%M%S%N') }}Z.json"
+        mode: '0600'
+        content: "{{ {
+          'schema_version': 1,
+          'platform': 'aruba_aoss',
+          'inventory_name': inventory_hostname,
+          'management_ip': ansible_host,
+          'collected_utc': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+          'commands': {
+            'show running-config': cli.stdout[1],
+            'show system': cli.stdout[2],
+            'show version': cli.stdout[3],
+            'show authentication': cli.stdout[4]
+          }
+        } | to_nice_json }}"
+      delegate_to: localhost
+      changed_when: false
+      no_log: true
+
+    - name: Print collection result (no configuration data)
+      ansible.builtin.debug:
+        msg: "Collected {{ inventory_hostname }} ({{ ansible_host }})"

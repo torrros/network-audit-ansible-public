@@ -1,0 +1,171 @@
+<script>
+(() => {
+  "use strict";
+
+  const bar = document.getElementById("l2-layout-toolbar");
+  if (!bar) return;
+
+  const toggle = document.getElementById("l2-add-link-toggle");
+  const panel = document.getElementById("l2-add-link-panel");
+  const create = document.getElementById("l2-create-link");
+  const close = document.getElementById("l2-close-link");
+  const status = document.getElementById("l2-editor-status");
+  const save = document.getElementById("l2-save");
+
+  const dev = {
+    a: document.getElementById("l2-new-device-a"),
+    b: document.getElementById("l2-new-device-b")
+  };
+  const port = {
+    a: document.getElementById("l2-new-port-a"),
+    b: document.getElementById("l2-new-port-b")
+  };
+
+  if (!toggle || !panel) return;
+
+  toggle.addEventListener("click", () => {
+    panel.classList.toggle("d-none");
+
+    if (!panel.classList.contains("d-none")) {
+      for (const side of ["a", "b"]) {
+        loadPorts(side);
+      }
+    }
+  });
+
+  close.addEventListener("click", () => {
+    panel.classList.add("d-none");
+  });
+
+  const portsNode = document.getElementById("l2-port-options");
+  const portsByDevice = JSON.parse(
+    portsNode ? portsNode.textContent : "{}"
+  );
+
+  function loadPorts(side) {
+    const deviceId = String(dev[side].value || "");
+    const target = port[side];
+    const interfaces = portsByDevice[deviceId] || [];
+
+    // Remove previously selected interface and cached options
+    // BEFORE replacing the native select options.
+    const ts = target.tomselect;
+
+    if (ts) {
+      ts.clear(true);
+      ts.clearOptions();
+      ts.setTextboxValue("");
+    }
+
+    target.replaceChildren(
+      new Option(
+        deviceId ? "Select interface..." : "Select device first...",
+        ""
+      )
+    );
+
+    for (const item of interfaces) {
+      target.add(new Option(item.name, String(item.id)));
+    }
+
+    if (deviceId && !interfaces.length) {
+      target.options[0].textContent =
+        "No interfaces available — enter a new name";
+    }
+
+    target.disabled = !deviceId || !interfaces.length;
+
+    // NetBox enhances selects with Tom Select.
+    // Updating native <option> elements does not update its UI.
+    if (ts) {
+      // Import ONLY the interfaces belonging to the selected device.
+      ts.sync();
+      ts.settings.placeholder = target.options[0].textContent;
+      ts.inputState();
+
+      if (target.disabled) {
+        ts.disable();
+      } else {
+        ts.enable();
+      }
+
+      ts.refreshOptions(false);
+    }
+  }
+
+  for (const side of ["a", "b"]) {
+    dev[side].addEventListener("change", () => loadPorts(side));
+
+    // Load interfaces for devices already selected on page load.
+    if (dev[side].value) {
+      loadPorts(side);
+    }
+  }
+
+  create.addEventListener("click", async () => {
+    if (!save.classList.contains("d-none") && !save.disabled) {
+      status.textContent = "Save layout or Cancel position changes first.";
+      return;
+    }
+
+    const deviceA = Number(dev.a.value);
+    const deviceB = Number(dev.b.value);
+    const portA = Number(port.a.value);
+    const portB = Number(port.b.value);
+    const newPortA = document.getElementById(
+      "l2-new-port-name-a"
+    ).value.trim();
+    const newPortB = document.getElementById(
+      "l2-new-port-name-b"
+    ).value.trim();
+
+    if (!deviceA || !deviceB ||
+        (!portA && !newPortA) || (!portB && !newPortB)) {
+      status.textContent =
+        "Select an interface or enter a new port name on each side.";
+      return;
+    }
+
+    const csrf = bar.querySelector('[name="csrfmiddlewaretoken"]');
+    if (!csrf || !csrf.value) {
+      status.textContent = "CSRF token unavailable.";
+      return;
+    }
+
+    create.disabled = true;
+    status.textContent = "Creating logical link...";
+
+    try {
+      const response = await fetch(bar.dataset.createLinkUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrf.value
+        },
+        body: JSON.stringify({
+          device_a: deviceA,
+          port_a: portA,
+          new_port_a: newPortA,
+          device_b: deviceB,
+          port_b: portB,
+          new_port_b: newPortB,
+          parent_side: document.getElementById("l2-new-parent").value,
+          notes: document.getElementById("l2-new-notes").value
+        })
+      });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || !result.ok) {
+        throw new Error(result.error || "HTTP " + response.status);
+      }
+
+      window.location.reload();
+    } catch (error) {
+      status.textContent = "Add link failed: " + error.message;
+      create.disabled = false;
+    }
+  });
+})();
+</script>

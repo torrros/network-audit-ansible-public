@@ -1,0 +1,110 @@
+<script>
+(() => {
+  "use strict";
+
+  const bar = document.getElementById("l2-layout-toolbar");
+  if (!bar) return;
+
+  const addSelect = document.getElementById("l2-add-device-select");
+  const removeSelect = document.getElementById("l2-remove-device-select");
+  const addButton = document.getElementById("l2-add-device");
+  const removeButton = document.getElementById("l2-remove-device");
+  const saveButton = document.getElementById("l2-save");
+  const status = document.getElementById("l2-editor-status");
+
+  let busy = false;
+
+  async function changeDevice(action) {
+    if (busy) return;
+
+    const select = action === "add" ? addSelect : removeSelect;
+    const deviceId = Number(select.value);
+
+    if (!Number.isInteger(deviceId) || deviceId <= 0) {
+      status.textContent = "Select a device first.";
+      return;
+    }
+
+    // Avoid losing unsaved Drag & Drop changes during reload.
+    if (
+      !saveButton.classList.contains("d-none") &&
+      !saveButton.disabled
+    ) {
+      status.textContent =
+        "Save layout or Cancel position changes first.";
+      return;
+    }
+
+    if (
+      action === "remove" &&
+      !window.confirm(
+        "Hide this device from the current map? " +
+        "The NetBox device will not be deleted."
+      )
+    ) {
+      return;
+    }
+
+    const csrf = bar.querySelector(
+      '[name="csrfmiddlewaretoken"]'
+    );
+
+    if (!csrf || !csrf.value) {
+      status.textContent = "CSRF token is missing.";
+      return;
+    }
+
+    busy = true;
+    addButton.disabled = true;
+    removeButton.disabled = true;
+    status.textContent = "Updating map...";
+
+    try {
+      const svg = document.getElementById("l2-map-svg");
+      const count = svg ?
+        svg.querySelectorAll(".l2-node").length : 0;
+
+      const response = await fetch(bar.dataset.deviceUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrf.value
+        },
+        body: JSON.stringify({
+          action: action,
+          device_id: deviceId,
+          site: bar.dataset.site || "",
+          external: bar.dataset.external === "true",
+          x: 200 + (count % 4) * 230,
+          y: 150 + Math.floor(count / 4) * 100
+        })
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok || !data.ok) {
+        throw new Error(
+          data.error || `HTTP ${response.status}`
+        );
+      }
+
+      window.location.reload();
+
+    } catch (error) {
+      status.textContent = `Update failed: ${error.message}`;
+      busy = false;
+      addButton.disabled = false;
+      removeButton.disabled = false;
+    }
+  }
+
+  addButton.addEventListener(
+    "click", () => changeDevice("add")
+  );
+
+  removeButton.addEventListener(
+    "click", () => changeDevice("remove")
+  );
+})();
+</script>

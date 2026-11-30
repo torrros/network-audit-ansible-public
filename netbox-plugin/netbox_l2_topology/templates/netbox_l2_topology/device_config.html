@@ -1,0 +1,111 @@
+{% extends 'generic/object.html' %}
+{% block content %}
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Actual configuration</h2>{% if can_plan_vlan and perms.netbox_l2_topology.view_logicallink and perms.dcim.view_interface and perms.ipam.view_ipaddress %}<a class="btn btn-outline-primary ms-auto" href="{% url 'plugins:netbox_l2_topology:map' %}?planner=1&amp;target={{ object.pk }}{% if object.site %}&amp;site={{ object.site.slug|urlencode }}&amp;external=1{% endif %}">Plan VLAN changes</a>{% endif %}</div>
+  <div class="card-body">
+    {% if can_collect or collection_job %}
+    <div id="cfg-collection" class="d-flex flex-wrap gap-2 align-items-center mb-3" data-device="{{ object.pk }}" data-status-url="{% url 'plugins:netbox_l2_topology:collection-status' %}" data-current="{% if not snapshot or snapshot.pk == current_id %}1{% else %}0{% endif %}">
+    {% if can_collect %}<form method="post" action="{% url 'plugins:netbox_l2_topology:collect-config' pk=object.pk %}">{% csrf_token %}<button id="cfg-collect-button" type="submit" class="btn btn-outline-primary" {% if collection_job.status == 'pending' or collection_job.status == 'running' %}disabled{% endif %}>Collect config</button></form>{% endif %}
+    {% if collection_job %}<span id="cfg-job-state" class="text-muted" role="status" data-state="{{ collection_job.status }}">Last request #{{ collection_job.pk }}: <strong>{{ collection_job.get_status_display }}</strong> · {{ collection_job.requested_at }}{% if collection_job.result %} · {{ collection_job.result }}{% endif %}</span><a href="?section=overview">Refresh status</a><span id="cfg-poll-note" class="small text-muted"></span>{% endif %}
+    <span class="text-muted small">Read-only collection on Ansible controller; no configuration changes.</span>
+    </div>{% if collection_job %}{% include 'netbox_l2_topology/inc/collection_device_script.html' %}{% endif %}{% endif %}
+    {% if not snapshot %}<div class="alert alert-info">No configuration collected yet.</div>{% else %}
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+      <span class="badge {% if snapshot.pk == current_id %}bg-success text-white{% else %}bg-secondary text-white{% endif %}">{% if snapshot.pk == current_id %}Latest observed{% else %}Previous version{% endif %}</span>
+      <span>Collected: {{ snapshot.collected_at }}</span><span class="text-muted">· Parser v{{ snapshot.parser_schema }}</span>
+      {% if snapshot.pk != current_id %}<a href="?section={{ section }}">Return to latest</a>{% endif %}
+    </div>
+    <p class="text-muted small">Observed configuration, not live status or intended state. — means no explicit parsed value or no listed members; it does not establish a disabled setting. Port views label documented defaults separately from explicit values.</p>
+    {% if not snapshot.raw_config %}<div class="alert alert-warning">Legacy parsed snapshot — RAW unavailable. Collect again.</div>{% endif %}
+    <nav class="nav nav-pills flex-wrap mb-3" aria-label="Configuration sections">
+      {% for name in sections %}<a class="nav-link {% if section == name %}active{% endif %}" href="?section={{ name }}&amp;version={{ snapshot.pk }}">{{ name|upper }}</a>{% endfor %}
+    </nav>
+    {% if section == 'overview' %}
+    <div class="row g-3 mb-3">
+      <div class="col-6 col-lg-3"><a class="card card-body text-decoration-none h-100" href="?section=vlans&amp;version={{ snapshot.pk }}"><span class="text-muted">VLANs</span><span class="h1 mb-0">{{ vlan_count }}</span></a></div>
+      <div class="col-6 col-lg-3"><a class="card card-body text-decoration-none h-100" href="?section=ports&amp;version={{ snapshot.pk }}"><span class="text-muted">Parsed ports</span><span class="h1 mb-0">{{ port_count }}</span></a></div>
+      <div class="col-6 col-lg-3"><a class="card card-body text-decoration-none h-100" href="?section=backups&amp;version={{ snapshot.pk }}"><span class="text-muted">Versions</span><span class="h1 mb-0">{{ versions|length }}</span></a></div>
+      <div class="col-6 col-lg-3"><div class="card card-body h-100"><span class="text-muted">Unsupported statements</span><span class="h1 mb-0 {% if unsupported %}text-warning{% endif %}">{{ unsupported|default_if_none:"—" }}</span>{% if is_cisco %}<small class="text-muted">{% if statement_count != None %}of {{ statement_count }} configuration statements{% else %}Collect again for coverage statistics{% endif %}</small>{% endif %}</div></div>
+    </div>
+    <div class="row g-3">
+      <div class="col-lg-6"><div class="card h-100"><div class="card-header"><h3 class="card-title">Device identity</h3></div><div class="table-responsive"><table class="table table-sm card-table">
+        <tr><th>Hostname</th><td>{{ snapshot.normalized.identity.hostname|default:"—" }}</td></tr>
+        <tr><th>Platform</th><td>{{ snapshot.platform }}</td></tr>
+        <tr><th>Model</th><td>{{ snapshot.normalized.identity.model|default:"—" }}</td></tr>
+        <tr><th>Firmware</th><td>{{ snapshot.normalized.identity.firmware|default:"—" }}</td></tr>
+        <tr><th>Management IP</th><td>{{ snapshot.normalized.identity.management_ip|default:"—" }}</td></tr>
+      </table></div></div></div>
+      <div class="col-lg-6"><div class="card h-100"><div class="card-header"><h3 class="card-title">Configuration summary</h3></div><div class="table-responsive"><table class="table table-sm card-table">
+        <tr><th>DHCP Snooping</th><td class="text-{{ dhcp_status.tone }}">{{ dhcp_status.value }}</td></tr>
+        <tr><th>Spanning Tree</th><td class="text-{{ stp_status.tone }}">{{ stp_status.value }}</td></tr>
+        {% if is_cisco %}<tr><th>Running vs startup</th><td>{{ snapshot.normalized.management.startup_state|default:"—" }}</td></tr><tr><th>VTP mode</th><td>{{ snapshot.normalized.vtp.mode|default:"—" }}</td></tr>{% else %}<tr><th>Loop Protect</th><td>{{ protected_count }} listed ports</td></tr>{% endif %}
+        <tr><th>Recognized statements</th><td>{{ recognized|default_if_none:"—" }}</td></tr>
+        <tr><th>RAW</th><td>{% if snapshot.raw_config %}Stored{% else %}Unavailable{% endif %}</td></tr>
+      </table></div></div></div>
+    </div>
+    {% include 'netbox_l2_topology/inc/port_panel.html' %}
+    <details class="mt-3"><summary class="text-muted">Snapshot SHA-256</summary><code class="text-break">{{ snapshot.source_hash }}</code></details>
+    {% elif section == 'vlans' %}
+    {% if vid %}<p>VLAN {{ vid }} · <a href="?section=vlans&amp;version={{ snapshot.pk }}">Show all VLANs</a></p>{% endif %}
+    <div class="table-responsive"><table class="table table-hover table-vcenter"><thead><tr><th>VID</th><th>Name</th><th>Untagged ports</th><th>Tagged ports</th><th>IP / assignment</th><th>DHCP helpers</th></tr></thead><tbody>
+    {% for vlan in vlans %}<tr><td><a href="?section=vlans&amp;version={{ snapshot.pk }}&amp;vid={{ vlan.vid }}">{{ vlan.vid }}</a></td><td>{{ vlan.name|default:"—" }}{% if vlan.reserved %}<small class="d-block text-muted">System / default</small>{% endif %}{% if vlan.vlan_status %}<small class="d-block text-muted">{{ vlan.vlan_status }}</small>{% endif %}</td>
+      <td>{% if vlan.untagged_count %}<a href="?section=ports&amp;version={{ snapshot.pk }}&amp;vid={{ vlan.vid }}" title="Show all parsed ports in this VLAN">{{ vlan.untagged }}</a> <small class="text-muted">({{ vlan.untagged_count }})</small>{% else %}—{% endif %}</td>
+      <td>{% if vlan.tagged_count %}<a href="?section=ports&amp;version={{ snapshot.pk }}&amp;vid={{ vlan.vid }}" title="Show all parsed ports in this VLAN">{{ vlan.tagged }}</a> <small class="text-muted">({{ vlan.tagged_count }})</small>{% else %}—{% endif %}</td>
+      <td>{{ vlan.ip|default:"—" }}{% if vlan.assignment %}<div class="small text-muted">{{ vlan.assignment }}</div>{% endif %}</td><td>{{ vlan.helpers|default:"—" }}</td></tr>
+    {% empty %}<tr><td colspan="6">No matching parsed VLANs</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% elif section == 'ports' %}
+    <p class="text-muted small">Neighbors are current logical topology records, independent of the selected configuration date. No listed neighbor does not establish an access port.</p>
+    <form method="get" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+      <input type="hidden" name="section" value="ports"><input type="hidden" name="version" value="{{ snapshot.pk }}">
+      <label for="cfg-port-filter">Port</label><input class="form-control w-auto" id="cfg-port-filter" name="port" value="{{ port_filter }}" placeholder="Search port">
+      <label for="cfg-vlan-filter">VLAN</label><input class="form-control w-auto" id="cfg-vlan-filter" name="vid" type="number" min="1" max="4094" value="{{ vid }}" placeholder="All VLANs">
+      <button class="btn btn-outline-primary" type="submit">Filter</button><a href="?section=ports&amp;version={{ snapshot.pk }}">Clear</a><span class="text-muted ms-auto">{{ ports|length }} / {{ port_count }} ports</span>
+    </form>
+    <div class="table-responsive"><table class="table table-hover table-vcenter"><thead><tr><th>Port</th><th>Name</th><th>Admin state</th><th>Untagged VLAN</th><th>Tagged VLANs</th><th>DHCP Trust</th><th>ARP Trust</th><th>{% if is_cisco %}STP edge settings{% else %}Loop Protect{% endif %}</th><th>Port Security{% if not is_cisco %} mode{% endif %}</th><th>MDIX</th><th>Current topology neighbors</th></tr></thead><tbody>
+    {% for port in ports %}<tr><td><strong>{{ port.port }}</strong>{% if port.l2_mode %}<small class="text-muted d-block">{{ port.l2_mode }}{% if port.trunk_allowed_all %} · allowed all{% endif %}{% if port.native_vlan %} · native {{ port.native_vlan }}{% if port.native_tagged %} tagged{% endif %}{% endif %}</small>{% endif %}{% if port.cisco %}<small class="text-muted d-block">Admin mode: {{ port.admin_mode|default:"Unknown" }} · Link: {{ port.oper_status|default:"Unknown" }}</small>{% if port.l2_mode == 'trunk' %}<small class="text-muted d-block">Allowed: {{ port.allowed_display }}<br>Active: {{ port.active_display }}<br>STP forwarding: {{ port.forwarding_display }}</small>{% endif %}{% endif %}{% if port.cisco and port.configured and port.admin_mode == 'trunk' %}<small class="text-muted d-block">Configured native: {{ port.configured.trunk_native_vlan|default_if_none:"Unknown" }} · Allowed: {{ port.configured_allowed }} ({{ port.configured.trunk_source|default:"unknown source" }})</small>{% endif %}{% if port.membership_known == False %}<small class="text-warning d-block">{% if port.cisco %}Operational membership unknown{% else %}Membership unknown{% endif %}</small>{% endif %}</td><td>{{ port.name|default:"—" }}</td><td class="{% if port.admin.value == 'Disabled' %}text-warning{% else %}text-{{ port.admin.tone }}{% endif %}">{{ port.effective.admin.label }}{% if port.effective.admin.source == 'Default' %}<small class="text-muted d-block">Default</small>{% endif %}</td>
+      <td>{% if port.untagged != None %}<a href="?section=vlans&amp;version={{ snapshot.pk }}&amp;vid={{ port.untagged }}">{{ port.untagged }}</a>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+      <td>{% if port.tagged %}{% for vlan in port.tagged %}<a class="me-1" href="?section=vlans&amp;version={{ snapshot.pk }}&amp;vid={{ vlan }}">{{ vlan }}</a>{% endfor %}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+      <td class="{% if port.dhcp == 'Trusted' %}text-success{% else %}text-muted{% endif %}">{{ port.effective.dhcp.label }}{% if port.effective.dhcp.source == 'Default' %}<small class="text-muted d-block">Default</small>{% endif %}</td>
+      <td class="{% if port.arp == 'Trusted' %}text-success{% else %}text-muted{% endif %}">{{ port.arp }}</td>
+      <td class="{% if port.loop == 'Configured' %}text-success{% else %}text-muted{% endif %}">{% if port.cisco %}<div>PortFast: {{ port.portfast_state }}</div><div>BPDU Guard: {{ port.bpduguard_state }}</div>{% else %}{{ port.effective.loop.label }}{% if port.effective.loop.source == 'Default' %}<small class="text-muted d-block">Default</small>{% endif %}{% endif %}</td>
+      <td>{{ port.effective.security.label }}{% if port.cisco and port.configured %}<small class="text-muted d-block">Max: {{ port.configured.port_security_maximum|default_if_none:"—" }} · Violation: {{ port.configured.port_security_violation|default:"—" }}</small>{% endif %}{% if port.effective.security.source == 'Default' %}<small class="text-muted d-block">Default</small>{% endif %}</td><td>{{ port.mdix|default:"—" }}</td><td>{% for peer in port.neighbors %}<div>{% if peer.url %}<a href="{{ peer.url }}">{{ peer.name }}</a>{% else %}{{ peer.name }}{% endif %} : {{ peer.port }} <small class="text-muted">{{ peer.status }} / {{ peer.protocol }}</small></div>{% empty %}—{% endfor %}</td></tr>
+    {% empty %}<tr><td colspan="11">No matching parsed ports</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% elif section == 'security' or section == 'management' %}
+      <div class="row g-3">
+      {% if section == 'security' %}{% include 'netbox_l2_topology/inc/config_groups.html' with groups=security_groups only %}
+      <div class="col-md-6"><div class="card h-100"><div class="card-header"><h3 class="card-title">Port Security</h3></div><div class="table-responsive"><table class="table table-sm card-table"><thead><tr><th>Port</th><th>{% if is_cisco %}Explicit status{% else %}Learn mode{% endif %}</th><th>MAC address limit</th><th>Action</th><th>{% if is_cisco %}MACs (not collected){% else %}Authorized MACs{% endif %}</th></tr></thead><tbody>
+      {% for item in port_security %}<tr><td><a href="?section=ports&amp;version={{ snapshot.pk }}&amp;port={{ item.port|urlencode }}">{{ item.port }}</a></td><td>{{ item.mode|default:"—" }}</td><td>{{ item.address_limit|default_if_none:"—" }}</td><td>{{ item.action|default:"—" }}</td><td>{{ item.mac_addresses|default:"—" }}</td></tr>{% empty %}<tr><td colspan="5" class="text-muted">No explicit settings parsed</td></tr>{% endfor %}
+      </tbody></table></div></div></div>
+      {% else %}{% include 'netbox_l2_topology/inc/config_groups.html' with groups=management_groups only %}{% endif %}
+      </div>
+    {% elif section == 'backups' %}
+    <p class="text-muted">Up to three sequential configuration versions. These are captured running-config texts, not guaranteed complete restoration images.</p>
+    <div class="table-responsive"><table class="table table-hover table-vcenter"><thead><tr><th>Version</th><th>Collected</th><th>SHA-256</th><th>RAW</th><th>Actions</th></tr></thead><tbody>
+    {% for version in versions %}<tr><td>{% if forloop.first %}<span class="text-success">Latest observed</span>{% else %}Previous {{ forloop.counter0 }}{% endif %}</td><td>{{ version.collected_at }}</td><td><code>{{ version.source_hash|slice:":12" }}</code></td><td>{% if version.raw_config %}Stored{% else %}Unavailable{% endif %}</td>
+    <td><div class="d-flex flex-wrap gap-2"><a href="?version={{ version.pk }}&amp;section=overview">View</a><a href="?version={{ version.pk }}&amp;download=json">JSON</a><a href="?version={{ version.pk }}&amp;download=yaml">YAML</a>
+    {% if can_raw and version.raw_config %}<a href="?version={{ version.pk }}&amp;download=raw">RAW</a>{% endif %}
+    {% if version.pk != current_id %}<a href="?version={{ current_id }}&amp;section=diff&amp;compare={{ version.pk }}">Compare to latest</a>{% endif %}</div></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% elif section == 'diff' %}
+    <form method="get" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+      <input type="hidden" name="section" value="diff"><input type="hidden" name="version" value="{{ snapshot.pk }}">
+      <label for="cfg-compare">From version</label><select class="form-select w-auto" id="cfg-compare" name="compare" {% if not compare_choices %}disabled{% endif %}>
+      {% for item in compare_choices %}<option value="{{ item.pk }}" {% if compare_snapshot.pk == item.pk %}selected{% endif %}>#{{ item.pk }} · {{ item.collected_at }}</option>{% endfor %}
+      </select><label for="cfg-diff-format">Format</label><select class="form-select w-auto" name="format" id="cfg-diff-format"><option value="json" {% if diff_format == 'json' %}selected{% endif %}>Normalized JSON</option>{% if can_raw %}<option value="raw" {% if diff_format == 'raw' %}selected{% endif %}>Original RAW</option>{% endif %}</select>
+      <button class="btn btn-outline-primary" type="submit" {% if not compare_choices %}disabled{% endif %}>Compare</button>
+    </form>
+    {% if diff_error %}<div class="alert alert-warning">{{ diff_error }}</div>
+    {% elif compare_snapshot %}<p class="text-muted">#{{ compare_snapshot.pk }} · {{ compare_snapshot.collected_at }} → #{{ snapshot.pk }} · {{ snapshot.collected_at }}</p>
+      {% if diff_lines %}<div class="border rounded p-2 overflow-auto font-monospace small" style="max-height:70vh">{% for line in diff_lines %}<div class="{% if line.kind == 'added' %}text-success{% elif line.kind == 'removed' %}text-danger{% elif line.kind == 'header' %}text-info{% endif %}" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ line.text }}</div>{% endfor %}</div>
+      {% else %}<div class="alert alert-info">No textual differences in selected format.</div>{% endif %}
+    {% else %}<div class="alert alert-info">No earlier version available. Select another version if one exists.</div>{% endif %}
+    {% else %}
+    {% if download_available %}<a class="btn btn-outline-primary mb-2" href="?version={{ snapshot.pk }}&amp;download={{ section }}">Download {{ section|upper }}</a>{% endif %}
+    <pre class="border rounded p-3 overflow-auto" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:75vh">{{ display_text }}</pre>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

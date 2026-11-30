@@ -1,0 +1,108 @@
+<script>
+(function () {
+  'use strict';
+  const page = document.getElementById('onboarding-page');
+  if (!page) return;
+  let submitting = false;
+  let polling = false;
+
+  function updateActions() {
+    const form = page.querySelector('#device-operations');
+    if (!form) return;
+    const choices = Array.from(form.querySelectorAll('input[name="device"]'));
+    const selected = choices.filter(input => input.checked);
+    const confirmed = form.querySelector('input[name="confirm"]').checked;
+    form.querySelector('[data-selection-count]').textContent =
+      selected.length + ' selected / ' + choices.length + ' devices';
+    form.querySelectorAll('[data-device-operation]').forEach(button => {
+      const operation = button.dataset.deviceOperation;
+      const needsConfirmation = operation === 'bootstrap-apply' || operation === 'lldp';
+      button.disabled = button.dataset.policyDisabled === 'true' ||
+        !selected.length || selected.length > 200 ||
+        selected.some(input => !input.dataset.ops.trim().split(/\s+/).includes(operation)) ||
+        (needsConfirmation && !confirmed);
+    });
+    form.querySelector('[data-selection-hint]').textContent = selected.length > 200
+      ? 'Select no more than 200 devices.'
+      : !selected.length ? 'Select devices to enable supported operations.'
+      : 'Only operations supported by every selected device are enabled. Writes require confirmation.';
+  }
+
+  page.addEventListener('change', updateActions);
+  page.addEventListener('click', event => {
+    const button = event.target.closest('[data-selection]');
+    if (!button || button.disabled) return;
+    const choices = Array.from(page.querySelectorAll('#device-operations input[name="device"]'));
+    choices.forEach((input, index) => {
+      input.checked = button.dataset.selection === 'all' && index < 200;
+    });
+    updateActions();
+  });
+  page.addEventListener('submit', () => { submitting = true; });
+  window.addEventListener('pageshow', () => { submitting = false; updateActions(); });
+  updateActions();
+
+  function key(input) {
+    return [input.form && input.form.id, input.name, input.value].join('|');
+  }
+
+  // Poll the existing GET view, not a second queue endpoint. Only replace
+  // changed cards; keep the page, user selection, expanded results and scroll.
+  async function poll() {
+    if (polling || submitting || document.hidden ||
+        page.dataset.active !== 'true' || page.dataset.error === 'true') return;
+    polling = true;
+    try {
+      const response = await fetch(window.location.pathname + window.location.search, {
+        method: 'GET', credentials: 'same-origin', cache: 'no-store',
+        headers: {'X-Requested-With': 'XMLHttpRequest'}
+      });
+      if (!response.ok || response.redirected || submitting) return;
+      const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const fresh = doc.getElementById('onboarding-page');
+      if (!fresh || submitting || fresh.dataset.error === 'true') return;
+
+      const oldChecks = new Map(Array.from(page.querySelectorAll('input[type="checkbox"]'))
+        .map(input => [key(input), input.checked]));
+      const oldDetails = new Map(Array.from(page.querySelectorAll('details[id]'))
+        .map(detail => [detail.id, detail.open]));
+      const focused = document.activeElement;
+      const focusKey = focused && focused.matches('input[type="checkbox"]') ? key(focused) : '';
+      const x = window.scrollX, y = window.scrollY;
+      // Restore state before insertion so there is no second visual update.
+      fresh.querySelectorAll('input[type="checkbox"]').forEach(input => {
+        const id = key(input);
+        if (oldChecks.has(id)) input.checked = oldChecks.get(id);
+      });
+      fresh.querySelectorAll('details[id]').forEach(detail => {
+        if (oldDetails.has(detail.id)) detail.open = oldDetails.get(detail.id);
+      });
+      page.replaceChildren(...Array.from(fresh.childNodes));
+      page.dataset.active = fresh.dataset.active;
+      page.dataset.error = fresh.dataset.error;
+      updateActions();
+      if (focusKey) {
+        const next = Array.from(page.querySelectorAll('input[type="checkbox"]'))
+          .find(input => key(input) === focusKey);
+        if (next) next.focus({preventScroll: true});
+      }
+      window.scrollTo({left: x, top: y, behavior: 'instant'});
+    } catch (error) {
+      // A transient network error must not clear the displayed results.
+      // The next scheduled GET will retry, never replay a POST.
+    } finally {
+      polling = false;
+    }
+  }
+
+  async function tick() {
+    await poll();
+    if (page.dataset.active === 'true' && page.dataset.error !== 'true') {
+      window.setTimeout(tick, 3000);
+    }
+  }
+  if (page.dataset.active === 'true' && page.dataset.error !== 'true') {
+    window.setTimeout(tick, 3000);
+  }
+})();
+</script>

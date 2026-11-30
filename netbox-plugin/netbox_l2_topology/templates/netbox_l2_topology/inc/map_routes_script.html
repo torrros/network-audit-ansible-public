@@ -1,0 +1,103 @@
+<script>
+(() => {
+"use strict";
+function routeEdges(nodes, edges, width, height) {
+  const halfX=102, halfY=26, margin=10;
+  const points=new Map(nodes.map(n=>[n.key,n]));
+  const occupied=[];
+  const results=new Map();
+  const groups=new Map();
+  const pair=e=>[e.a,e.b].sort().join('|');
+  const priority=e=>({verified:0,manual:1,candidate:2}[e.status]??3);
+  const ordered=[...edges].sort((a,b)=>priority(a)-priority(b)||Number(a.id)-Number(b.id));
+  const distance=(a,b)=>Math.hypot(b.x-a.x,b.y-a.y);
+  const inside=(p,n)=>Math.abs(p.x-n.x)<halfX&&Math.abs(p.y-n.y)<halfY;
+  function clip(a,b) {
+    const dx=b.x-a.x,dy=b.y-a.y;
+    const t=Math.min(dx?halfX/Math.abs(dx):Infinity,dy?halfY/Math.abs(dy):Infinity);
+    return Number.isFinite(t)?{x:a.x+t*dx,y:a.y+t*dy}:{x:a.x,y:a.y};
+  }
+  function hits(a,b,n) {
+    let lo=0,hi=1;
+    for(const [axis,half] of [['x',halfX+margin],['y',halfY+margin]]) {
+      const d=b[axis]-a[axis], lower=n[axis]-half, upper=n[axis]+half;
+      if(Math.abs(d)<1e-9){if(a[axis]<lower||a[axis]>upper)return false;continue;}
+      const t1=(lower-a[axis])/d,t2=(upper-a[axis])/d;
+      lo=Math.max(lo,Math.min(t1,t2));hi=Math.min(hi,Math.max(t1,t2));
+      if(lo>hi)return false;
+    }
+    return true;
+  }
+  function overlap(a,b,c,d) {
+    const l=distance(a,b),m=distance(c,d);
+    if(l<14||m<14)return false;
+    if(Math.max(a.x,b.x)+7<Math.min(c.x,d.x)||Math.max(c.x,d.x)+7<Math.min(a.x,b.x)
+       ||Math.max(a.y,b.y)+7<Math.min(c.y,d.y)||Math.max(c.y,d.y)+7<Math.min(a.y,b.y))return false;
+    const ux=(b.x-a.x)/l,uy=(b.y-a.y)/l;
+    const proj=p=>(p.x-a.x)*ux+(p.y-a.y)*uy;
+    const perp=p=>Math.abs((p.x-a.x)*uy-(p.y-a.y)*ux);
+    return Math.max(perp(c),perp(d))<7 &&
+      Math.min(l,Math.max(proj(c),proj(d)))-Math.max(0,Math.min(proj(c),proj(d)))>14;
+  }
+  function segments(p){return p.slice(1).map((b,i)=>[p[i],b]);}
+  function path(a,b,offset) {
+    if(!offset)return [clip(a,b),clip(b,a)];
+    const l=distance(a,b)||1,dx=b.x-a.x,dy=b.y-a.y;
+    // Use canonical orientation so reversed link records get distinct lanes.
+    const sign=a.key<b.key?1:-1;
+    const nx=-dy/l*offset*sign,ny=dx/l*offset*sign;
+    const p={x:a.x+dx*.12+nx,y:a.y+dy*.12+ny};
+    const q={x:a.x+dx*.88+nx,y:a.y+dy*.88+ny};
+    if(inside(p,a)||inside(q,b)||inside(p,b)||inside(q,a))return null;
+    return [clip(a,p),p,q,clip(b,q)];
+  }
+  for(const edge of ordered) {
+    const a=points.get(edge.a),b=points.get(edge.b);
+    if(!a||!b)continue;
+    const key=pair(edge), used=groups.get(key)||new Set();
+    const offsets=[0,36,-36,64,-64,96,-96,144,-144,200,-200,280,-280,400,-400,560,-560];
+    const obstacles=nodes.filter(n=>n.key!==a.key&&n.key!==b.key);
+    let best=null,bestScore=Infinity,bestOffset=0;
+    // Prioritize avoiding unrelated boxes; preserve independent edge lanes.
+    for(const offset of offsets) {
+      if(used.has(offset))continue;
+      const p=path(a,b,offset);if(!p)continue;
+      const seg=segments(p);
+      const blocked=obstacles.reduce((n,box)=>n+Number(seg.some(([x,y])=>hits(x,y,box))),0);
+      const outside=p.some(v=>v.x<4||v.y<4||v.x>width-4||v.y>height-4);
+      let overlaps=0;
+      if(!blocked&&!outside)for(const [x,y] of seg)for(const [c,d] of occupied)if(overlap(x,y,c,d))overlaps++;
+      const score=blocked*1000000+Number(outside)*100000+overlaps*1000+Math.abs(offset);
+      if(score<bestScore){best=p;bestScore=score;bestOffset=offset;}
+      if(!blocked&&!outside&&!overlaps)break;
+    }
+    if(!best)best=path(a,b,0);
+    used.add(bestOffset);groups.set(key,used);
+    occupied.push(...segments(best));
+    results.set(edge.id,best);
+  }
+  return results;
+}
+if (typeof module === 'object' && module.exports) { module.exports=routeEdges; return; }
+const svg=document.getElementById('l2-map-svg');
+if(!svg)return;
+let scheduled=false;
+function redraw(){
+  scheduled=false;
+  const nodes=Array.from(svg.querySelectorAll('.l2-node'),n=>({
+    key:n.dataset.key,x:Number(n.dataset.x),y:Number(n.dataset.y)
+  }));
+  const elements=Array.from(svg.querySelectorAll('.l2-edge'));
+  const edges=elements.map(e=>({id:e.dataset.linkId,a:e.dataset.a,b:e.dataset.b,status:e.dataset.status}));
+  const paths=routeEdges(nodes,edges,Number(svg.dataset.width),Number(svg.dataset.height));
+  for(const edge of elements){
+    const points=paths.get(edge.dataset.linkId);
+    if(!points)continue;
+    const d=points.map((p,i)=>(i?'L':'M')+' '+p.x.toFixed(2)+' '+p.y.toFixed(2)).join(' ');
+    for(const path of edge.querySelectorAll('path'))path.setAttribute('d',d);
+  }
+}
+svg.l2RedrawEdges=()=>{if(!scheduled){scheduled=true;requestAnimationFrame(redraw);}};
+redraw();
+})();
+</script>
